@@ -1,0 +1,60 @@
+# Student Fee ও Due Ledger — local development stack.
+#
+# Usage:
+#   cp .env.example .env   # then edit POSTGRES_PASSWORD if you want
+#   docker compose up --build
+#
+# Services:
+#   db    - PostgreSQL 16 (port 5432)
+#   cache - Redis 7 (port 6379)
+#   api   - .NET 8 backend (port 8080, per the assignment brief)
+#
+# The frontend runs separately with `npm run dev` (see frontend/README.md).
+# No real credentials are committed: passwords come from .env (git-ignored)
+# or from the dev-only defaults below, which must never be used in production.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ledger}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-student_fee_ledger}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ledger} -d ${POSTGRES_DB:-student_fee_ledger}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  cache:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${POSTGRES_DB:-student_fee_ledger};Username=${POSTGRES_USER:-ledger};Password=${POSTGRES_PASSWORD:-changeme-dev-only}"
+      ConnectionStrings__Redis: "cache:6379"
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,1 +1,131 @@
-# student-fee-due-ledger
+# Student Fee ও Due Ledger
+
+Take-home assignment for the **Software Engineer (ASP.NET)** recruitment at
+OnnoRokom Projukti Limited. A fee and due ledger for an IT training
+institute with branches across the country.
+
+- Students enrol in a program at a branch, choosing one or more courses,
+  with an optional discount.
+- Cashiers take payments in one or more instalments, one receipt per
+  payment. A wrong payment is never deleted — it is reversed.
+- Every branch reconciles its cash at the end of the day with a daily
+  collection report.
+- All rules are deterministic: fixed formulas, explicit state transitions,
+  no AI anywhere in the product. See `DECISIONS.md` and `AI_USAGE.md`.
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Backend | C# / .NET 8, ASP.NET Core (Clean Architecture) |
+| Database | PostgreSQL 16 |
+| Cache / coordination | Redis 7 |
+| Frontend | React 18 + TypeScript + Vite |
+| Tests | xUnit |
+
+Backend runs on **http://localhost:8080** (per the assignment brief).
+Connection strings come from environment variables — no credential is ever
+committed. See `.env.example`.
+
+## Repository layout
+
+```text
+backend/
+  StudentFeeLedger.sln
+  src/
+    StudentFeeLedger.Api/           # Composition root, HTTP endpoints
+    StudentFeeLedger.Application/   # Use cases, validation, business rules
+    StudentFeeLedger.Domain/        # Entities, value objects, domain rules
+    StudentFeeLedger.Infrastructure/# Database, Redis, external concerns
+  tests/
+    StudentFeeLedger.Tests/         # xUnit tests
+  Dockerfile
+frontend/                            # React 18 + TypeScript (Vite)
+docker-compose.yml                   # PostgreSQL + Redis + API (dev)
+README.md  DECISIONS.md  AI_USAGE.md
+```
+
+## Run with Docker Compose (recommended)
+
+```bash
+cp .env.example .env        # dev-only values; change the password if you like
+docker compose up --build
+# API:    http://localhost:8080/health
+# Frontend (separate): cd frontend && npm install && npm run dev
+```
+
+## Run locally (without Docker)
+
+```bash
+# Backend (needs PostgreSQL + Redis running, see docker-compose.yml for ports)
+cd backend
+dotnet run --project src/StudentFeeLedger.Api   # http://localhost:8080
+
+# Frontend
+cd frontend
+cp .env.example .env   # VITE_API_URL=http://localhost:8080
+npm install
+npm run dev            # http://localhost:5173
+```
+
+## Tests
+
+```bash
+cd backend
+dotnet test
+```
+
+## API (planned — implemented milestone by milestone)
+
+| # | Method & path | Purpose |
+|---|---|---|
+| 1 | `POST /branches` | Create a branch |
+| 2 | `GET /branches` | List all branches |
+| 3 | `POST /programs` | Create a program with courses |
+| 4 | `GET /programs` | List programs with courses and current fees |
+| 5 | `PATCH /courses/{courseId}` | Change a course fee |
+| 6 | `POST /students` | Enrol a student |
+| 7 | `GET /students` | List students with due |
+| 8 | `GET /students/{studentId}` | Full student account |
+| 9 | `POST /students/{studentId}/payments` | Take a payment |
+| 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment |
+| 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report |
+
+## Milestones
+
+Work is built milestone by milestone, pushed after every milestone, one
+feature at a time (never the whole project at once).
+
+- **M1 — Project skeleton** (done): solution layout, placeholder API with
+  `/health`, React shell, docker-compose, docs.
+- **M2 — Branch management**: `POST/GET /branches` + Setup screen.
+- **M3 — Program & course management**: `POST/GET /programs`,
+  `PATCH /courses/{id}` + Setup screen.
+- **M4 — Enrollment**: `POST /students` + Enrollment screen.
+- **M5 — Student list & search**: `GET /students` + list screen.
+- **M6 — Student details**: `GET /students/{id}` + details screen.
+- **M7 — Take payment**: `POST /students/{id}/payments`, receipt-number
+  rules, overpayment 422, concurrency safety.
+- **M8 — Reversal**: `POST /payments/{id}/reversal`, second reversal 409.
+- **M9 — Daily collection report**:
+  `GET /branches/{id}/collections?date=YYYY-MM-DD`.
+- **M10 — Branch due report** (bonus): total due per branch, grouped by program.
+- **M11 — Load test** (bonus): load-test script + results.
+- **M12 — Final audit**: dependency audit, security review, docs, submission.
+
+## Key business rules (from the brief)
+
+- All money in whole taka. `discountPercent` 0–100, max 2 decimals.
+  Total discount = total fee × discountPercent ÷ 100, rounded to whole
+  taka, .5 rounds up (87.5 → 88).
+- A course fee change never changes already-enrolled students.
+- `due = totalPayable − sum of non-reversed payments`. Payment above due
+  is rejected (422), even when many cashiers pay at the same time.
+- Receipt numbers are 10 digits, identify the branch, sequential, no gaps,
+  no duplicates — even under concurrency or failures.
+- A payment is reversed at most once (second reversal → 409). A reversed
+  payment's receipt number is never reused.
+- Collection report counts a payment on its `receivedAt` day and a reversal
+  on its reversal day, in the original payment's branch. "Day" means a
+  Bangladesh (Asia/Dhaka, UTC+6) calendar day.
+- Double-clicking Take payment / Reverse must not create duplicates.
