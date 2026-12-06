@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <!-- No third-party packages yet. Packages (EF Core, Npgsql,
+       StackExchange.Redis, ...) are added in the milestone that needs them,
+       so the dependency list stays auditable. See DECISIONS.md. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\StudentFeeLedger.Application\StudentFeeLedger.Application.csproj" />
+    <ProjectReference Include="..\StudentFeeLedger.Infrastructure\StudentFeeLedger.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
