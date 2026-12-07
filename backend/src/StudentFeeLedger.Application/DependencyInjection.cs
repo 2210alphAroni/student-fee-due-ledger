@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 
 using StudentFeeLedger.Application.Branches;
+using StudentFeeLedger.Application.Programs;
 
 namespace StudentFeeLedger.Application;
 
@@ -15,6 +16,7 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<BranchService>();
+        services.AddScoped<ProgramService>();
         return services;
     }
 }

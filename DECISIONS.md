@@ -173,3 +173,84 @@ follows the screens' needs, and this screen needs nothing a library
 would add. The screen is in Bangla, matching the brief's UI language.
 The branch dropdown at the top of the page comes with the screens
 that need it (enrollment, payments), not here.
+
+## M3 — Program & course management
+
+### Program and Course entities
+
+A program has a name (required, max 100 characters, trimmed) and one
+or more courses. A course has a name (required, max 100 characters,
+trimmed) and a fee — a whole-taka integer, never negative, stored as
+`int`. No upper bound is set on a fee: a fee above the `int` range is
+rejected by JSON model binding (400) before it reaches the service.
+Courses are fixed at creation time; only their fees change
+afterwards, through `Course.ChangeFee`.
+
+### Program names unique, case-insensitive
+
+Like branches, program names must be unique ignoring case and
+surrounding spaces, enforced by the service and by a unique index on
+the normalized name. A duplicate returns 409. Reason: the name is how
+admins and cashiers pick a program, so two programs with the same
+visible name would be indistinguishable.
+
+### Course names unique inside their program
+
+Course names must be unique within a program, ignoring case and
+surrounding spaces ("Frontend" and "  FRONTEND " are the same course
+in one program, but may both exist in different programs). Reason:
+the name is how cashiers pick courses on the enrolment screen. The
+service validates this before saving, and a unique index on
+(ProgramId, NormalizedName) is the backstop (409).
+
+### Course order is explicit: Position
+
+A program's courses are returned in creation order. That order is
+stored as an explicit `Position` column (0, 1, 2, …), not derived
+from the creation timestamp — two courses share one timestamp, so a
+timestamp cannot order them, and alphabetical order would silently
+reorder the admin's list. The `Position` is set at creation and
+never changes.
+
+### Programs are listed alphabetically by name
+
+`GET /programs` orders by name. Ordering by `CreatedAtUtc` was tried
+first and had to go: SQLite (the test double) cannot translate
+`ORDER BY` on `DateTimeOffset` — the query failed with
+`NotSupportedException` — and a timestamp is a poor ordering key
+anyway (two programs can share one). Branches keep creation order
+through their explicit code sequence; programs have no sequence
+number, so alphabetical is the deterministic order.
+
+### Fee change touches only the current fee
+
+`PATCH /courses/{courseId}` changes the course's current fee and
+nothing else. Already-enrolled students are unaffected because M4
+enrolment snapshots the course fees in force at enrolment time
+(instead of reading the live course rows). This was decided in M3 so
+M4 needs no redesign: the snapshot design follows directly from this
+rule. A fee change returns the updated course (200); an unknown
+course id returns 404; a missing or negative fee returns 400.
+
+### Shared ValidationException, Branch's kept for now
+
+M3 introduces a shared `ValidationException` in
+`Application.Common` for features from M3 onwards. The Branch
+feature (M2) has its own identical type under
+`Application.Branches`, which stays untouched — M2's verified code
+is not refactored for this. The two are consolidated in the M12
+final audit.
+
+### Migrations: hand-written in M3
+
+The `AddPrograms` migration was written by hand, same as M2 (no
+`dotnet-ef` tool download in the sandbox). It was verified by
+applying it to a scratch database in the verification run.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2: no PostgreSQL server exists in this sandbox, so the API
+tests boot the real API through `WebApplicationFactory` and swap the
+Npgsql `DbContext` for SQLite in-memory. The final audit (M12) must
+still exercise the API once against real PostgreSQL via
+`docker compose up`.

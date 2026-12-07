@@ -76,10 +76,11 @@ dotnet test
 ```
 
 M2 adds API tests (WebApplicationFactory + SQLite in-memory) and a
-migration test. No PostgreSQL server is needed to run the tests: the
-API tests swap the Npgsql `DbContext` for SQLite in-memory, and the
-migration test applies the migration to SQLite. The repository SQL is
-provider-agnostic (no raw SQL), so the same code runs against
+migration test. M3 adds program domain, service and API tests (59 new
+tests, 92 in total). No PostgreSQL server is needed to run the tests:
+the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
+the migration test applies the migration to SQLite. The repository SQL
+is provider-agnostic (no raw SQL), so the same code runs against
 PostgreSQL in production. The one thing the tests cannot prove here
 is the PostgreSQL-specific SQL itself — run `docker compose up` and
 exercise the API once against the real database before submitting.
@@ -90,15 +91,15 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–2 of 11)
+## API (implemented: 1–5 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
 | 1 | `POST /branches` | Create a branch | ✅ M2 |
 | 2 | `GET /branches` | List all branches | ✅ M2 |
-| 3 | `POST /programs` | Create a program with courses | M3 |
-| 4 | `GET /programs` | List programs with courses and current fees | M3 |
-| 5 | `PATCH /courses/{courseId}` | Change a course fee | M3 |
+| 3 | `POST /programs` | Create a program with courses | ✅ M3 |
+| 4 | `GET /programs` | List programs with courses and current fees | ✅ M3 |
+| 5 | `PATCH /courses/{courseId}` | Change a course fee | ✅ M3 |
 | 6 | `POST /students` | Enrol a student | M4 |
 | 7 | `GET /students` | List students with due | M5 |
 | 8 | `GET /students/{studentId}` | Full student account | M6 |
@@ -115,8 +116,11 @@ feature at a time (never the whole project at once).
   `/health`, React shell, docker-compose, docs.
 - **M2 — Branch management** (done): EF Core + Npgsql, `Branch` entity
   + migration, `POST/GET /branches`, Setup screen (create + list).
-- **M3 — Program & course management**: `POST/GET /programs`,
-  `PATCH /courses/{id}` + Setup screen.
+- **M3 — Program & course management** (done): `POST/GET /programs`,
+  `PATCH /courses/{id}` + Setup screen. Programs are listed
+  alphabetically by name; courses keep their creation order
+  (`Position`). A fee change touches only the course's current fee —
+  enrolment snapshots fees in M4, so enrolled students are unaffected.
 - **M4 — Enrollment**: `POST /students` + Enrollment screen.
 - **M5 — Student list & search**: `GET /students` + list screen.
 - **M6 — Student details**: `GET /students/{id}` + details screen.

@@ -51,6 +51,85 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("branches", (string)null);
             });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Course", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("Fee")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Position")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<Guid>("ProgramId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProgramId");
+
+                b.HasIndex("ProgramId", "NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("courses", (string)null);
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Program", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("NormalizedName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NormalizedName")
+                    .IsUnique();
+
+                b.ToTable("programs", (string)null);
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Course", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Programs.Program", "Program")
+                    .WithMany("Courses")
+                    .HasForeignKey("ProgramId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Program");
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Program", b =>
+            {
+                b.Navigation("Courses");
+            });
 #pragma warning restore 612, 618
     }
 }

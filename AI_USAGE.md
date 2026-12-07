@@ -127,3 +127,76 @@ transactions). See `DECISIONS.md`.
   that is verified in M12 via `docker compose up`.
 - ✅ Pushed to GitHub (see the commit history); remote verified
   with `list_commits`.
+
+## What AI (Muse) did in Milestone 3
+
+- Added the `Program` and `Course` entities (aggregate with
+  invariants), the program service, DTOs and the `POST/GET
+  /programs` and `PATCH /courses/{id}` endpoints.
+- Added EF Core configurations, the `ProgramRepository`, the
+  hand-written `AddPrograms` migration and the model snapshot.
+- Added domain, service and API tests (WebApplicationFactory +
+  SQLite in-memory) and extended the migration test to two
+  migrations.
+- Built the Setup screen section for programs (create with courses,
+  list with current fees, change a course fee, Bangla UI).
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The first version of `ProgramRepository.IsUniqueViolation` had
+  tangled boolean logic (mixed `&&`/`||` across the PostgreSQL and
+  SQLite message checks) that would have matched the wrong index.
+  Caught by re-reading the code before building; rewritten as a
+  clean per-index check (PostgreSQL index name, or the exact
+  SQLite "UNIQUE constraint failed" text).
+- The first `ProgramResponse.From` sorted courses by creation
+  timestamp with a name tiebreak — two courses share one timestamp,
+  so the tiebreak reordered them alphabetically (Backend before
+  Frontend) and the API tests failed. Caught by the tests; fixed by
+  storing an explicit `Position` column set at creation time.
+- `GET /programs` returned 500 even on an empty list. Caught by
+  the API tests; diagnosed with a throwaway probe that ran the
+  real `ListAsync` query: SQLite cannot translate `ORDER BY` on
+  `DateTimeOffset` (`NotSupportedException`). Fixed by ordering
+  programs by name instead (deterministic on every provider).
+- The global-namespace trap: the API's entry-point class is
+  `Program` in the global namespace, and a global-namespace member
+  wins over `using` directives. The test files' bare `Program`
+  resolved to the API entry point, not the domain entity
+  (`'Program' does not contain a definition for 'Create'`, and
+  the fake repository "did not implement" the interface). Two
+  wrong turns: a `using Program = ...` alias is itself illegal
+  (CS0576 — the alias name conflicts with the global type), and
+  fully qualifying only the fake left the domain tests broken.
+  Fixed with a differently-named alias (`DomainProgram`) in the
+  domain tests and fully qualified names in the fake repository.
+  Recorded here so M4+ does not repeat it: never name a domain
+  type `Program` in a test file without qualifying it.
+- `/tmp` was wiped between milestones, so the M2 throwaway test
+  runner was gone; it was recreated from scratch for M3
+  (`/tmp/m3-test-runner`). The runner is a throwaway in both
+  cases — never part of the repo.
+
+## Verification status (Milestone 3, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 warnings,
+  0 errors.
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **92 passed, 0 failed** — 33 from M1/M2 (regression)
+  plus 59 new: 16 Program domain, 23 Program service, 18 Program
+  API (WebApplicationFactory, real endpoints end to end), 2
+  migration tests (both migrations applied to a scratch database;
+  history count 2; programs/courses tables usable). Verified by
+  executing the test methods directly in a throwaway console
+  runner in `/tmp` (not part of the repo); `dotnet test` itself
+  still fails in this sandbox (vstest cannot connect to the
+  testhost process — proxy limitation, same as M1/M2).
+- ✅ Secret grep: clean (only `CancellationToken`/`CreateAsync`
+  false positives and `ConnectionStrings` key names; no values, no
+  `.env` file, only `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring unproven
+  against a real server, verified in M12 via `docker compose up`.
+- ⏳ Push to GitHub: pending at the time this section was written;
+  remote verified with `list_commits` after the push.

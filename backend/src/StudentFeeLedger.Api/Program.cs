@@ -15,6 +15,7 @@ var app = builder.Build();
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "student-fee-due-ledger" }));
 
 app.MapBranchEndpoints();
+app.MapProgramEndpoints();
 
 app.Run();
 

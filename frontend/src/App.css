@@ -103,3 +103,120 @@
   border-radius: 4px;
   padding: 0 0.5rem;
 }
+
+.program-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.program-form label,
+.program-form h3 {
+  font-weight: 600;
+}
+
+.program-form > input {
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.program-form button {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #fff;
+  cursor: pointer;
+}
+
+.program-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.program-form .secondary-button {
+  background: #fff;
+  color: #1a1a1a;
+}
+
+.course-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.course-row input {
+  flex: 1 1 10rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.course-row .remove-button {
+  background: #fff;
+  color: #b00020;
+  border-color: #b00020;
+}
+
+.program-card {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+
+.program-card h4 {
+  margin: 0 0 0.5rem;
+}
+
+.course-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.course-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #eee;
+}
+
+.course-list li:last-child {
+  border-bottom: none;
+}
+
+.course-list li > span:first-child {
+  flex: 1 1 8rem;
+}
+
+.course-fee input {
+  width: 7rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.course-list button {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.9rem;
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #fff;
+  cursor: pointer;
+}
+
+.course-list button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
