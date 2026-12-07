@@ -198,5 +198,7 @@ transactions). See `DECISIONS.md`.
 - ⛔ No real PostgreSQL run yet: same as M2 — API tests use
   SQLite in-memory as the test double; Npgsql wiring unproven
   against a real server, verified in M12 via `docker compose up`.
-- ⏳ Push to GitHub: pending at the time this section was written;
-  remote verified with `list_commits` after the push.
+- ✅ Pushed to GitHub (commit 170f5a43, "Milestone 3: Program &
+  course management"); remote verified with `list_commits` (head is
+  170f5a43, on top of M2's 113a43f8) and `get_file_contents` of the
+  new migration file.
