@@ -28,6 +28,18 @@ public static class Guard
         return value;
     }
 
+    public static string AgainstTooLong(string value, int maxLength, string paramName)
+    {
+        Guard.AgainstNull(value, nameof(value));
+
+        if (value.Length > maxLength)
+        {
+            throw new ArgumentException($"Value must be at most {maxLength} characters long.", paramName);
+        }
+
+        return value;
+    }
+
     public static int AgainstNegative(int value, string paramName)
     {
         if (value < 0)

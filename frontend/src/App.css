@@ -22,3 +22,84 @@
   color: #555;
   font-size: 0.9rem;
 }
+
+.setup {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #ddd;
+}
+
+.setup h2 {
+  font-size: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.setup h3 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.branch-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.branch-form label {
+  font-weight: 600;
+}
+
+.branch-form input {
+  flex: 1 1 12rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.branch-form button,
+.setup .error button {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #fff;
+  cursor: pointer;
+}
+
+.branch-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.setup .error {
+  color: #b00020;
+}
+
+.setup .success {
+  color: #1a6b1a;
+}
+
+.branch-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+
+.branch-list li {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #eee;
+}
+
+.branch-code {
+  min-width: 2rem;
+  text-align: center;
+  font-weight: 700;
+  background: #f0f0f0;
+  border-radius: 4px;
+  padding: 0 0.5rem;
+}

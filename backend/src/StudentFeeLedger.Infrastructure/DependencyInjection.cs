@@ -1,4 +1,9 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using StudentFeeLedger.Application.Branches;
+using StudentFeeLedger.Infrastructure.Persistence;
+using StudentFeeLedger.Infrastructure.Persistence.Repositories;
 
 namespace StudentFeeLedger.Infrastructure;
 
@@ -11,9 +16,13 @@ namespace StudentFeeLedger.Infrastructure;
 /// </summary>
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        // No infrastructure services registered yet (Milestone 1: skeleton only).
+        services.AddDbContext<LedgerDbContext>(options =>
+            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
+
+        services.AddScoped<IBranchRepository, BranchRepository>();
+
         return services;
     }
 }

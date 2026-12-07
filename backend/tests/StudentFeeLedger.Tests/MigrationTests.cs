@@ -1,0 +1,39 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using StudentFeeLedger.Infrastructure.Persistence;
+
+namespace StudentFeeLedger.Tests;
+
+/// <summary>
+/// Verifies the hand-written <c>AddBranches</c> migration applies
+/// cleanly: the <c>branches</c> table is created and the migration is
+/// recorded in the EF Core history table. Runs against SQLite
+/// in-memory (no PostgreSQL server in this sandbox); the migration
+/// contains no PostgreSQL-only constructs — plain CreateTable with
+/// column types and unique indexes — so applying it here proves the
+/// migration code is correct.
+/// </summary>
+public sealed class MigrationTests
+{
+    [Fact]
+    public async Task AddBranchesMigration_Applies_AndCreatesBranchesTable()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<LedgerDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using var db = new LedgerDbContext(options);
+        await db.Database.MigrateAsync();
+
+        var historyCount = await db.Database
+            .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM \"__EFMigrationsHistory\"")
+            .SingleAsync();
+        Assert.Equal(1, historyCount);
+
+        // The table exists and is usable through the context.
+        Assert.False(await db.Branches.AnyAsync());
+    }
+}

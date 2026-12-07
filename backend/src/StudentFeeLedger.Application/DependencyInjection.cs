@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 
+using StudentFeeLedger.Application.Branches;
+
 namespace StudentFeeLedger.Application;
 
 /// <summary>
@@ -12,7 +14,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        // No application services registered yet (Milestone 1: skeleton only).
+        services.AddScoped<BranchService>();
         return services;
     }
 }

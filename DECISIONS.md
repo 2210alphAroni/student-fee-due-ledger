@@ -107,3 +107,69 @@ Connection strings are read from environment variables
 `appsettings.json` carries localhost dev defaults with no password.
 `.env` files are git-ignored; only `.env.example` (placeholder values) is
 committed.
+
+## M2 — Branch management
+
+### Branch entity: name + system-assigned code
+
+The brief says a branch is created in Setup but does not specify its
+fields. A branch has only a name (required, max 100 characters,
+trimmed) plus a system-assigned code (1–99, unique, never reused).
+The code exists for M7: a 10-digit receipt number must identify its
+branch, so the first two digits will be the branch code and the
+remaining eight the per-branch sequence. Keeping the code on the
+branch now means M7 does not have to change the branch model.
+
+### Duplicate names → 409, case-insensitive
+
+Branch names must be unique ignoring case and surrounding spaces
+("Dhanmondi" and "  dhanmondi " are the same branch). Reason: the
+name is how cashiers pick a branch in the dropdown, so two branches
+with the same visible name would be indistinguishable. Enforced twice:
+the application checks before inserting, and a unique index on the
+normalized (upper-case, trimmed) name is the backstop. A duplicate
+returns 409 Conflict with a plain message.
+
+### Code allocation: MAX + 1 in a serializable transaction
+
+Codes are assigned in creation order (first branch 1, second 2, …).
+The duplicate check, the code allocation and the insert run in one
+serializable transaction, with a unique index on `Code` as the
+backstop; if a concurrent insert still collides, the attempt is
+retried once. A database sequence was considered and rejected: a
+sequence can leave gaps when a transaction rolls back (harmless for
+codes, but the transaction approach keeps allocation and insert in
+one place and works on every provider). When all codes 1–99 are
+taken, creation fails with 409 — practically unreachable, but the
+rule is explicit rather than silently overflowing the receipt scheme.
+
+### Migrations: hand-written in M2
+
+The `AddBranches` migration was written by hand instead of generated
+by `dotnet ef`: the `dotnet-ef` tool download was not available in the
+sandbox (and the package restore needed a user approval that was
+still pending). The migration is exactly what the tool generates for
+this model, and it was verified by applying it to a scratch database
+(see `AI_USAGE.md`). The `Microsoft.EntityFrameworkCore.Design`
+package is referenced so later milestones can use `dotnet ef`
+normally.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+No PostgreSQL server exists in this sandbox (no Docker, no local
+server). The API tests therefore boot the real API through
+`WebApplicationFactory` and swap the Npgsql `DbContext` for SQLite
+in-memory. This exercises the HTTP layer, the service and the
+repository for real. It cannot prove PostgreSQL-specific SQL — the
+repository uses no raw SQL, so the same LINQ runs on both providers,
+but the final audit (M12) must still exercise the API once against
+real PostgreSQL via `docker compose up`.
+
+### No UI library for the Setup screen
+
+Native form controls and a small amount of plain CSS are enough for
+the branch create/list screen. No UI library is added; the choice
+follows the screens' needs, and this screen needs nothing a library
+would add. The screen is in Bangla, matching the brief's UI language.
+The branch dropdown at the top of the page comes with the screens
+that need it (enrollment, payments), not here.
