@@ -78,7 +78,8 @@ dotnet test
 M2 adds API tests (WebApplicationFactory + SQLite in-memory) and a
 migration test. M3 adds program domain, service and API tests (59 new
 tests, 92 in total). M4 adds enrolment domain, service and API tests
-(81 new tests, 173 in total). No PostgreSQL server is needed to run the tests:
+(81 new tests, 173 in total). M5 adds student-list service and API
+tests (21 new tests, 194 in total). No PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
 is provider-agnostic (no raw SQL), so the same code runs against
@@ -92,7 +93,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–6 of 11)
+## API (implemented: 1–7 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -102,7 +103,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 4 | `GET /programs` | List programs with courses and current fees | ✅ M3 |
 | 5 | `PATCH /courses/{courseId}` | Change a course fee | ✅ M3 |
 | 6 | `POST /students` | Enrol a student | ✅ M4 |
-| 7 | `GET /students` | List students with due | M5 |
+| 7 | `GET /students` | List students with due | ✅ M5 |
 | 8 | `GET /students/{studentId}` | Full student account | M6 |
 | 9 | `POST /students/{studentId}/payments` | Take a payment | M7 |
 | 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | M8 |
@@ -126,7 +127,12 @@ feature at a time (never the whole project at once).
   Course fees are snapshotted at enrolment; discount is split across
   courses by largest remainder; the cashier's branch dropdown sits at
   the top of the page and enrolment happens at that branch.
-- **M5 — Student list & search**: `GET /students` + list screen.
+- **M5 — Student list & search** (done): `GET /students` +
+  list screen. One optional `?search=` parameter matches
+  case-insensitively against the name (partial) or the mobile
+  (partial, spaces and hyphens ignored). The list shows program
+  and branch names, total payable, total paid and due, ordered by
+  name.
 - **M6 — Student details**: `GET /students/{id}` + details screen.
 - **M7 — Take payment**: `POST /students/{id}/payments`, receipt-number
   rules, overpayment 422, concurrency safety.

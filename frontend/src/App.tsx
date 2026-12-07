@@ -62,6 +62,23 @@ type EnrollmentResult = {
   createdAtUtc: string
 }
 
+type StudentListItem = {
+  id: string
+  name: string
+  mobile: string
+  branchId: string
+  branchName: string
+  programId: string
+  programName: string
+  discountPercent: number
+  totalFee: number
+  totalDiscount: number
+  totalPayable: number
+  totalPaid: number
+  due: number
+  createdAtUtc: string
+}
+
 type ApiError = {
   error?: string
   errors?: Record<string, string[]>
@@ -113,6 +130,47 @@ function App() {
   const [enrolling, setEnrolling] = useState(false)
   const [enrollError, setEnrollError] = useState<string | null>(null)
   const [enrollment, setEnrollment] = useState<EnrollmentResult | null>(null)
+
+  // Student list (M5): name or mobile search, debounced so typing
+  // does not fire a request per keystroke.
+  const [students, setStudents] = useState<StudentListItem[]>([])
+  const [studentsLoading, setStudentsLoading] = useState(true)
+  const [studentsError, setStudentsError] = useState<string | null>(null)
+  const [searchText, setSearchText] = useState('')
+
+  const loadStudents = useCallback(
+    async (search: string) => {
+      if (!apiUrl) {
+        setStudentsError('Backend-এর ঠিকানা (VITE_API_URL) দেওয়া হয়নি।')
+        setStudentsLoading(false)
+        return
+      }
+      setStudentsLoading(true)
+      setStudentsError(null)
+      try {
+        const url =
+          search.trim() === ''
+            ? `${apiUrl}/students`
+            : `${apiUrl}/students?search=${encodeURIComponent(search.trim())}`
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = (await res.json()) as StudentListItem[]
+        setStudents(data)
+      } catch {
+        setStudentsError('স্টুডেন্টের তালিকা আনতে পারিনি। সার্ভার চলছে কি না দেখুন।')
+      } finally {
+        setStudentsLoading(false)
+      }
+    },
+    [apiUrl],
+  )
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadStudents(searchText)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchText, loadStudents])
 
   const loadBranches = useCallback(async () => {
     if (!apiUrl) {
@@ -322,6 +380,9 @@ function App() {
       setEnrollMobile('')
       setEnrollCourseIds([])
       setEnrollDiscount('')
+      // The new enrolment belongs in the list below, whatever the
+      // current search is.
+      await loadStudents(searchText)
     } catch {
       setEnrollError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
     } finally {
@@ -739,8 +800,72 @@ function App() {
         )}
       </section>
 
+      <section className="setup" aria-label="স্টুডেন্ট তালিকা">
+        <h2>স্টুডেন্ট তালিকা</h2>
+
+        <div className="search-row">
+          <label htmlFor="student-search">নাম বা মোবাইল দিয়ে খুঁজুন</label>
+          <input
+            id="student-search"
+            type="search"
+            value={searchText}
+            placeholder="যেমন: রহিম বা 0171…"
+            onChange={(e) => setSearchText(e.target.value)}
+          />
+          {searchText !== '' && (
+            <button type="button" className="secondary-button" onClick={() => setSearchText('')}>
+              খোঁজা মুছুন
+            </button>
+          )}
+        </div>
+
+        {studentsLoading && <p>তালিকা আনা হচ্ছে…</p>}
+        {studentsError && (
+          <p className="error" role="alert">
+            {studentsError}{' '}
+            <button type="button" onClick={() => void loadStudents(searchText)}>
+              আবার চেষ্টা করুন
+            </button>
+          </p>
+        )}
+        {!studentsLoading && !studentsError && students.length === 0 && searchText.trim() === '' && (
+          <p className="note">এখনো কেউ ভর্তি হয়নি।</p>
+        )}
+        {!studentsLoading && !studentsError && students.length === 0 && searchText.trim() !== '' && (
+          <p className="note">“{searchText.trim()}” দিয়ে কাউকে পাওয়া যায়নি।</p>
+        )}
+        {!studentsLoading && !studentsError && students.length > 0 && (
+          <table className="fee-table">
+            <thead>
+              <tr>
+                <th>নাম</th>
+                <th>মোবাইল</th>
+                <th>প্রোগ্রাম</th>
+                <th>ব্রাঞ্চ</th>
+                <th>মোট দিতে হবে</th>
+                <th>মোট জমা</th>
+                <th>বাকি</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.name}</td>
+                  <td>{s.mobile}</td>
+                  <td>{s.programName}</td>
+                  <td>{s.branchName}</td>
+                  <td>{s.totalPayable} টাকা</td>
+                  <td>{s.totalPaid} টাকা</td>
+                  <td>{s.due} টাকা</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
       <p className="note">
-        Milestone 4 — enrollment. More screens arrive
+        Milestone 5 — student list and search. More screens arrive
         in the next milestones.
       </p>
     </main>

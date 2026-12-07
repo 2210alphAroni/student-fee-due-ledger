@@ -331,3 +331,50 @@ API tests boot the real API through `WebApplicationFactory` and
 swap the Npgsql `DbContext` for SQLite in-memory. The final audit
 (M12) must still exercise the API once against real PostgreSQL via
 `docker compose up`.
+
+## M5 — Student list & search
+
+### One `?search=` parameter, name or mobile
+
+The brief says the list is "searchable by name or mobile" but does
+not specify how. One optional query parameter, `GET
+/students?search=...`, matches against both fields at once:
+case-insensitive partial match on the name, or partial match on the
+mobile with spaces and hyphens ignored (stored mobiles are
+normalized that way, so a search typed "0171 234" still finds
+"01712345678"). A missing or whitespace-only search lists
+everyone. Separate `?name=` / `?mobile=` parameters were
+considered and rejected: one box in the UI means one parameter,
+and a cashier should not have to decide which field a fragment
+belongs to.
+
+### Ordering: by name, then id
+
+The list is ordered by student name, then id — deterministic on
+every provider. Ordering by enrolment time was considered and
+rejected: SQLite (the test double) cannot translate `ORDER BY` on
+`DateTimeOffset` (the same limitation found in M3).
+
+### Names come from joins, not extra lookups
+
+Each list row carries the program and branch names, fetched by
+joins in the repository query — one round trip, no N+1. Inner
+joins are safe: the branch and program foreign keys are
+delete-restricted, so every enrolment has both. The row is a
+read-model record (`StudentListRow`); the repository returns it
+directly and the service maps it to the response DTO.
+
+### Totals come from the snapshot; nothing paid yet
+
+`totalPaid` is 0 and `due` equals `totalPayable` for every row
+until payments arrive in M7 — the same rule as the enrolment
+response. No new entities and no migration in this milestone; the
+list reads the M4 snapshot data.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M4: no PostgreSQL server exists in this sandbox, so the
+API tests boot the real API through `WebApplicationFactory` and
+swap the Npgsql `DbContext` for SQLite in-memory. The final audit
+(M12) must still exercise the API once against real PostgreSQL via
+`docker compose up`.

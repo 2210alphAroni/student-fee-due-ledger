@@ -36,4 +36,25 @@ public interface IStudentRepository
     /// fee change.
     /// </summary>
     Task<Student?> GetByIdAsync(Guid studentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// All enrolments for the student list (M5), each with the name
+    /// of the branch it was enrolled at and the name of its program.
+    /// <paramref name="search"/> is the already-trimmed search term
+    /// (null or empty means no filter): it matches case-insensitively
+    /// against the student name (partial) or the mobile number
+    /// (partial, spaces and hyphens ignored). The list is ordered by
+    /// student name, then id — deterministic on every provider.
+    /// (Ordering by enrolment time was considered and rejected:
+    /// SQLite, the test double, cannot translate ORDER BY on
+    /// DateTimeOffset.)
+    /// </summary>
+    Task<IReadOnlyList<StudentListRow>> ListAsync(string? search, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// One row of the student list: the enrolment plus the names the
+/// list shows. The program and branch names come from joins — the
+/// foreign keys are delete-restricted, so every enrolment has both.
+/// </summary>
+public sealed record StudentListRow(Student Student, string BranchName, string ProgramName);

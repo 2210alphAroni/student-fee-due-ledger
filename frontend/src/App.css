@@ -306,3 +306,33 @@
   font-weight: 700;
   border-bottom: none;
 }
+
+.search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.search-row label {
+  font-weight: 600;
+}
+
+.search-row input {
+  flex: 1 1 12rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.search-row button {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  background: #fff;
+  color: #1a1a1a;
+  cursor: pointer;
+}

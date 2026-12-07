@@ -459,6 +459,140 @@ public sealed class StudentApiTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    private static async Task<JsonElement> EnrollAsync(HttpClient client, Seed seed, string name, string mobile, decimal? discountPercent = null)
+    {
+        var response = await client.PostAsJsonAsync("/students", new
+        {
+            name,
+            mobile,
+            branchId = seed.BranchId,
+            programId = seed.ProgramId,
+            courseIds = seed.CourseIds,
+            discountPercent,
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private static async Task<JsonElement> ListAsync(HttpClient client, string? search = null)
+    {
+        var url = search is null ? "/students" : "/students?search=" + Uri.EscapeDataString(search);
+        var response = await client.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    [Fact]
+    public async Task ListStudents_ReturnsAll_WithNamesTotalsAndDue()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        await EnrollAsync(client, seed, "Karim Ali", "01898765432");
+
+        var list = await ListAsync(client);
+
+        Assert.Equal(2, list.GetArrayLength());
+        // Ordered by name: Karim before Rahim.
+        var first = list[0];
+        Assert.Equal("Karim Ali", first.GetProperty("name").GetString());
+        Assert.Equal("01898765432", first.GetProperty("mobile").GetString());
+        Assert.Equal("Dhanmondi", first.GetProperty("branchName").GetString());
+        Assert.Equal("Web Development — Spring 2027", first.GetProperty("programName").GetString());
+        Assert.Equal(35000, first.GetProperty("totalFee").GetInt32());
+        Assert.Equal(0, first.GetProperty("totalDiscount").GetInt32());
+        Assert.Equal(35000, first.GetProperty("totalPayable").GetInt32());
+        Assert.Equal(0, first.GetProperty("totalPaid").GetInt32());
+        Assert.Equal(35000, first.GetProperty("due").GetInt32());
+        var second = list[1];
+        Assert.Equal("Rahim Uddin", second.GetProperty("name").GetString());
+        Assert.Equal(35000, second.GetProperty("totalFee").GetInt32());
+        Assert.Equal(5250, second.GetProperty("totalDiscount").GetInt32());
+        Assert.Equal(29750, second.GetProperty("totalPayable").GetInt32());
+        Assert.Equal(29750, second.GetProperty("due").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("rah")]
+    [InlineData("RAHIM")]
+    [InlineData("Uddin")]
+    public async Task ListStudents_SearchByName_IsPartialAndCaseInsensitive(string search)
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        await EnrollAsync(client, seed, "Karim Ali", "01898765432");
+
+        var list = await ListAsync(client, search);
+
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Equal("Rahim Uddin", list[0].GetProperty("name").GetString());
+    }
+
+    [Theory]
+    [InlineData("0171234")]
+    [InlineData("0171 234")]
+    [InlineData("0171-234")]
+    public async Task ListStudents_SearchByMobile_IsPartialAndIgnoresSpacesAndHyphens(string search)
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        await EnrollAsync(client, seed, "Karim Ali", "01898765432");
+
+        var list = await ListAsync(client, search);
+
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Equal("Rahim Uddin", list[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task ListStudents_SearchNoMatch_ReturnsEmptyArray()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+
+        var list = await ListAsync(client, "Zubair");
+
+        Assert.Equal(0, list.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ListStudents_Empty_ReturnsEmptyArray()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+
+        var list = await ListAsync(client);
+
+        Assert.Equal(0, list.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ListStudents_BlankSearch_ReturnsAll()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        await EnrollAsync(client, seed, "Karim Ali", "01898765432");
+
+        var list = await ListAsync(client, "   ");
+
+        Assert.Equal(2, list.GetArrayLength());
+    }
+
     /// <summary>
     /// Boots the real API but swaps the PostgreSQL DbContext for a
     /// SQLite in-memory one, so the endpoints run end to end without a

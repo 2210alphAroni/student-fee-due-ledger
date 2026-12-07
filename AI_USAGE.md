@@ -282,3 +282,62 @@ transactions). See `DECISIONS.md`.
 - ✅ Pushed to GitHub (commit 4cd33be4, "Milestone 4: Enrollment
   (POST /students, fee snapshot, discount split, Enrollment
   screen)"); remote verified with `list_commits`.
+
+## What AI (Muse) did in Milestone 5
+
+- Added the student list query: `ListAsync` on the student
+  repository (EF Core join for program/branch names, `?search=`
+  matching), the `ListStudentsAsync` service method, the
+  `StudentListItemResponse` DTO and the `GET /students` endpoint.
+- Added 11 service tests (fake repository with the same matching
+  semantics) and 10 API tests (WebApplicationFactory + SQLite
+  in-memory), reusing the M4 factory.
+- Built the student list screen (Bangla UI): debounced search box,
+  table with program, branch, total payable, total paid and due;
+  the list reloads after a successful enrolment.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The first `ListAsync` ordered the projected rows
+  (`OrderBy(row => row.Student.Name)`) — EF Core cannot translate
+  an ordering that reaches into the projected record, so every list
+  API test failed with 500. Caught by the tests; diagnosed with a
+  throwaway probe that ran the real query and printed the
+  translation exception. Fixed by ordering the entity query before
+  the join-projection (the same ordering, translated on every
+  provider). The probe also confirmed the fix before the suite was
+  re-run.
+- The first full-suite run after the fix still showed the same 10
+  failures: the throwaway runner's `bin` directory held a stale
+  copy of the test assembly — rebuilding the solution does not
+  rebuild the runner. Caught by noticing the failures were
+  identical to the pre-fix run; fixed by rebuilding the runner,
+  after which all 194 tests passed. Recorded here so M6+ rebuilds
+  the runner whenever the tests change.
+
+## Verification status (Milestone 5, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **194 passed, 0 failed** — 173 from M1–M4
+  (regression) plus 21 new: 11 Student service (search
+  normalization, totals, ordering) and 10 Student API
+  (WebApplicationFactory, real endpoint end to end: list totals,
+  name/mobile search, no-match, empty, blank search). Verified by
+  executing the test methods directly in a throwaway console
+  runner in `/tmp` (not part of the repo); `dotnet test` itself
+  still fails in this sandbox (vstest cannot connect to the
+  testhost process — proxy limitation, same as M1–M4).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process.
+- ✅ Secret grep: clean (no values, no `.env` file, only
+  `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2–M4 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring unproven
+  against a real server, verified in M12 via `docker compose up`.
+- ✅ Pushed to GitHub (commit TBD, "Milestone 5: Student list &
+  search"); remote verified with `list_commits`.

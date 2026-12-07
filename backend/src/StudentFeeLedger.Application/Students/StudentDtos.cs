@@ -25,6 +25,47 @@ public sealed record EnrolledCourseResponse(Guid CourseId, string CourseName, in
 }
 
 /// <summary>
+/// One row of the student list (GET /students, M5): an enrolment
+/// with its program and branch names, total payable, total paid and
+/// due. <see cref="TotalPaid"/> is always 0 and <see cref="Due"/>
+/// always equals <see cref="TotalPayable"/> until payments arrive
+/// in M7.
+/// </summary>
+public sealed record StudentListItemResponse(
+    Guid Id,
+    string Name,
+    string Mobile,
+    Guid BranchId,
+    string BranchName,
+    Guid ProgramId,
+    string ProgramName,
+    decimal DiscountPercent,
+    int TotalFee,
+    int TotalDiscount,
+    int TotalPayable,
+    int TotalPaid,
+    int Due,
+    DateTimeOffset CreatedAtUtc)
+{
+    public static StudentListItemResponse From(StudentListRow row) =>
+        new(
+            row.Student.Id,
+            row.Student.Name,
+            row.Student.Mobile,
+            row.Student.BranchId,
+            row.BranchName,
+            row.Student.ProgramId,
+            row.ProgramName,
+            row.Student.DiscountPercent,
+            row.Student.TotalFee,
+            row.Student.TotalDiscount,
+            row.Student.TotalPayable,
+            TotalPaid: 0,
+            Due: row.Student.TotalPayable,
+            row.Student.CreatedAtUtc);
+}
+
+/// <summary>
 /// Response body for an enrolment (POST /students). <see
 /// cref="TotalPaid"/> is always 0 here and <see cref="Due"/> always
 /// equals <see cref="TotalPayable"/> — payments arrive in M7, so

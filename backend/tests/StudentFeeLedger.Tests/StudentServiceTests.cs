@@ -318,6 +318,116 @@ public sealed class StudentServiceTests
         Assert.True(ex.Errors.ContainsKey("discountPercent"));
     }
 
+    private static async Task EnrollViaServiceAsync(StudentService service, FakeStudentRepository repo, string name, string mobile, decimal? discountPercent)
+    {
+        var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
+        await service.EnrollStudentAsync(new(
+            name,
+            mobile,
+            repo.BranchId,
+            program!.Id,
+            program.Courses.Select(c => c.Id).ToList(),
+            discountPercent));
+    }
+
+    [Fact]
+    public async Task ListStudents_ReturnsAll_WithNamesTotalsAndDue()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+        await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
+        await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
+
+        var list = await service.ListStudentsAsync(null);
+
+        Assert.Equal(2, list.Count);
+        // Ordered by name: Karim before Rahim.
+        Assert.Equal("Karim Ali", list[0].Name);
+        Assert.Equal("01898765432", list[0].Mobile);
+        Assert.Equal("Dhanmondi", list[0].BranchName);
+        Assert.Equal("Web Development — Spring 2027", list[0].ProgramName);
+        Assert.Equal(35000, list[0].TotalFee);
+        Assert.Equal(0, list[0].TotalDiscount);
+        Assert.Equal(35000, list[0].TotalPayable);
+        Assert.Equal(0, list[0].TotalPaid);
+        Assert.Equal(35000, list[0].Due);
+        Assert.Equal("Rahim Uddin", list[1].Name);
+        Assert.Equal(35000, list[1].TotalFee);
+        Assert.Equal(5250, list[1].TotalDiscount);
+        Assert.Equal(29750, list[1].TotalPayable);
+        Assert.Equal(29750, list[1].Due);
+    }
+
+    [Theory]
+    [InlineData("rah")]
+    [InlineData("RAHIM")]
+    [InlineData("Uddin")]
+    public async Task ListStudents_SearchByName_IsPartialAndCaseInsensitive(string search)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+        await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
+        await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
+
+        var list = await service.ListStudentsAsync(search);
+
+        Assert.Single(list);
+        Assert.Equal("Rahim Uddin", list[0].Name);
+    }
+
+    [Theory]
+    [InlineData("0171234")]
+    [InlineData("0171 234")]
+    [InlineData("0171-234")]
+    public async Task ListStudents_SearchByMobile_IsPartialAndIgnoresSpacesAndHyphens(string search)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+        await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
+        await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
+
+        var list = await service.ListStudentsAsync(search);
+
+        Assert.Single(list);
+        Assert.Equal("Rahim Uddin", list[0].Name);
+    }
+
+    [Fact]
+    public async Task ListStudents_SearchNoMatch_ReturnsEmpty()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+        await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
+
+        var list = await service.ListStudentsAsync("Zubair");
+
+        Assert.Empty(list);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task ListStudents_BlankSearch_PassesNullToRepository(string? search)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+
+        await service.ListStudentsAsync(search);
+
+        Assert.Null(repo.LastSearch);
+    }
+
+    [Fact]
+    public async Task ListStudents_TrimsSearch_BeforeRepository()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+
+        await service.ListStudentsAsync("  rahim  ");
+
+        Assert.Equal("rahim", repo.LastSearch);
+    }
+
     /// <summary>
     /// In-memory stand-in for the EF Core repository. The domain
     /// types are fully qualified here because the bare name
@@ -354,5 +464,38 @@ public sealed class StudentServiceTests
 
         public Task<Student?> GetByIdAsync(Guid studentId, CancellationToken cancellationToken) =>
             Task.FromResult(_students.FirstOrDefault(s => s.Id == studentId));
+
+        /// <summary>The search term the service last passed in, so tests can assert its normalization.</summary>
+        public string? LastSearch { get; private set; }
+
+        /// <summary>
+        /// In-memory mirror of the real list query: name match is
+        /// case-insensitive and partial, mobile match ignores spaces
+        /// and hyphens in the term; ordered by name, then id.
+        /// </summary>
+        public Task<IReadOnlyList<StudentListRow>> ListAsync(string? search, CancellationToken cancellationToken)
+        {
+            LastSearch = search;
+            IEnumerable<Student> students = _students;
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                var upperTerm = term.ToUpperInvariant();
+                var mobileTerm = term.Replace(" ", string.Empty).Replace("-", string.Empty);
+                students = students.Where(s =>
+                    s.Name.ToUpperInvariant().Contains(upperTerm) ||
+                    (mobileTerm.Length > 0 && s.Mobile.Contains(mobileTerm)));
+            }
+
+            var rows = students
+                .OrderBy(s => s.Name)
+                .ThenBy(s => s.Id)
+                .Select(s => new StudentListRow(
+                    s,
+                    _branches.First(b => b.Id == s.BranchId).Name,
+                    _programs.First(p => p.Id == s.ProgramId).Name))
+                .ToList();
+            return Task.FromResult<IReadOnlyList<StudentListRow>>(rows);
+        }
     }
 }

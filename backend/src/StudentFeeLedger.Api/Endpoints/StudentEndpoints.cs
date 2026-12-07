@@ -4,9 +4,12 @@ using StudentFeeLedger.Application.Students;
 namespace StudentFeeLedger.Api.Endpoints;
 
 /// <summary>
-/// Enrolment endpoint (assignment API #6). Error mapping is explicit
-/// and predictable: invalid input → 400, unknown branch or program →
-/// 404, a course that is not part of the chosen program → 400.
+/// Enrolment and student-list endpoints (assignment API #6 and #7).
+/// Error mapping is explicit and predictable: invalid input → 400,
+/// unknown branch or program → 404, a course that is not part of the
+/// chosen program → 400. The list takes an optional
+/// <c>?search=</c> query parameter (name or mobile, partial,
+/// case-insensitive); a missing or blank search lists everyone.
 /// Anything unexpected is left to the framework's default 500
 /// handling.
 /// </summary>
@@ -15,6 +18,12 @@ public static class StudentEndpoints
     public static WebApplication MapStudentEndpoints(this WebApplication app)
     {
         var students = app.MapGroup("/students");
+
+        students.MapGet("", async (string? search, StudentService service, CancellationToken ct) =>
+        {
+            var list = await service.ListStudentsAsync(search, ct);
+            return Results.Ok(list);
+        });
 
         students.MapPost("", async (EnrollStudentRequest? request, StudentService service, CancellationToken ct) =>
         {

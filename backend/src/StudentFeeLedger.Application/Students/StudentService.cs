@@ -53,6 +53,22 @@ public sealed class StudentService
     }
 
     /// <summary>
+    /// Student list (GET /students, M5). The search term is trimmed
+    /// here; a missing or whitespace-only term means "list all".
+    /// Matching itself (name, case-insensitive partial; mobile,
+    /// partial with spaces and hyphens ignored) lives in the
+    /// repository, where the query runs. Totals come from the
+    /// enrolment snapshot; nothing has been paid yet (M7), so due
+    /// equals total payable for every row.
+    /// </summary>
+    public async Task<IReadOnlyList<StudentListItemResponse>> ListStudentsAsync(string? search, CancellationToken cancellationToken = default)
+    {
+        var term = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        var rows = await _students.ListAsync(term, cancellationToken);
+        return rows.Select(StudentListItemResponse.From).ToList();
+    }
+
+    /// <summary>
     /// Validates everything that does not need the database: name,
     /// mobile, ids present, discount range and scale, course ids
     /// present and not duplicated. Returns the cleaned values.
