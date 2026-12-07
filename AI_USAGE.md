@@ -339,5 +339,8 @@ transactions). See `DECISIONS.md`.
 - ⛔ No real PostgreSQL run yet: same as M2–M4 — API tests use
   SQLite in-memory as the test double; Npgsql wiring unproven
   against a real server, verified in M12 via `docker compose up`.
-- ✅ Pushed to GitHub (commit TBD, "Milestone 5: Student list &
-  search"); remote verified with `list_commits`.
+- ✅ Pushed to GitHub (commit b454643b, "Milestone 5: Student list &
+  search (GET /students, name/mobile search, list screen)");
+  remote verified with `list_commits` (head is b454643, on top of
+  M4's 8992d93) and `get_file_contents` of the fixed repository
+  file on the remote.
