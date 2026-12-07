@@ -279,5 +279,6 @@ transactions). See `DECISIONS.md`.
 - ⛔ No real PostgreSQL run yet: same as M2/M3 — API tests use
   SQLite in-memory as the test double; Npgsql wiring unproven
   against a real server, verified in M12 via `docker compose up`.
-- ✅ Pushed to GitHub (commit SHA below); remote verified with
-  `list_commits`.
+- ✅ Pushed to GitHub (commit 4cd33be4, "Milestone 4: Enrollment
+  (POST /students, fee snapshot, discount split, Enrollment
+  screen)"); remote verified with `list_commits`.
