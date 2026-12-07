@@ -202,3 +202,82 @@ transactions). See `DECISIONS.md`.
   course management"); remote verified with `list_commits` (head is
   170f5a43, on top of M2's 113a43f8) and `get_file_contents` of the
   new migration file.
+
+## What AI (Muse) did in Milestone 4
+
+- Added the `Student` aggregate and `StudentCourse` snapshot rows,
+  the pure `EnrollmentPricing` discount rules (total formula plus
+  largest-remainder split), the enrolment service, DTOs and the
+  `POST /students` endpoint.
+- Added EF Core configurations, the `StudentRepository`, the
+  hand-written `AddStudents` migration and the model snapshot.
+- Added domain, service and API tests (WebApplicationFactory +
+  SQLite in-memory) and extended the migration test to three
+  migrations.
+- Built the Enrollment screen (Bangla UI) with the top-of-page
+  branch dropdown, course checkboxes, discount input and a
+  course-wise fee/discount/payable breakdown on save.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The first draft of the `EnrollmentPricing` comments claimed the
+  largest-remainder leftover is always between 0 and course-count
+  − 1. Re-reading the arithmetic showed it can be the full course
+  count (three exact shares of 0.9 round a total of 2.7 to 3, all
+  three floors are 0). The code was already correct (the loop
+  indexes a full ordered list), but the comment was wrong — fixed
+  before committing, with the reason the result stays safe.
+- The first `StudentRepository.GetProgramAsync` had a confused
+  comment justifying no `AsNoTracking` ("the same context must not
+  track two copies of anything"), which is not a real reason.
+  Caught by re-reading; simplified to `AsNoTracking` like the
+  branch lookup.
+- The test file called `GetByIdAsync(studentId)` with no
+  cancellation token, but the interface declares the token without
+  a default. Caught by the build (CS7036); fixed by passing
+  `CancellationToken.None`.
+- The throwaway test runner did not convert `[InlineData]` values
+  to the test method's parameter types the way xUnit does, so the
+  20 decimal-parameter theory cases failed with
+  `ArgumentException: Object of type 'System.Int32' cannot be
+  converted to type 'System.Decimal'` — a runner limitation, not a
+  code failure. Caught by reading the failure messages (all 20
+  were the same conversion error, everything else passed); fixed
+  by converting arguments to the parameter types in the runner,
+  which now matches xUnit's behaviour. The runner is a throwaway
+  in `/tmp`, never part of the repo.
+- One pre-existing warning remains, not from this milestone:
+  `xUnit2013` in M3's `ProgramServiceTests.cs` (line 183,
+  `Assert.Equal` for a collection size). Left untouched — M3's
+  verified test file is not refactored for a style warning; the
+  M12 audit can fix it.
+
+## Verification status (Milestone 4, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning above).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **173 passed, 0 failed** — 92 from M1–M3 (regression)
+  plus 81 new: 35 Student domain (discount formula incl. the
+  brief's 87.5 → 88 example, largest-remainder splits, enrolment
+  validation), 24 Student service (fake repository), 21 Student
+  API (WebApplicationFactory, real endpoint end to end, incl. the
+  fee-change-after-enrolment snapshot test), 1 migration test
+  (third migration applies; history count 3; students and
+  student_courses tables usable). Verified by executing the test
+  methods directly in a throwaway console runner in `/tmp` (not
+  part of the repo); `dotnet test` itself still fails in this
+  sandbox (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M3).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}`;
+  `POST /students` with `{}` → 400 (validation works).
+- ✅ Secret grep: clean (only `CancellationToken`/`CreateAsync`
+  false positives and `ConnectionStrings` key names; no values, no
+  `.env` file, only `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2/M3 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring unproven
+  against a real server, verified in M12 via `docker compose up`.
+- ✅ Pushed to GitHub (commit SHA below); remote verified with
+  `list_commits`.

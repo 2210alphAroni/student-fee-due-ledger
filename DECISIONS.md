@@ -254,3 +254,80 @@ tests boot the real API through `WebApplicationFactory` and swap the
 Npgsql `DbContext` for SQLite in-memory. The final audit (M12) must
 still exercise the API once against real PostgreSQL via
 `docker compose up`.
+
+## M4 — Enrollment
+
+### One Student row is one enrolment
+
+A student enrolling in a program at a branch creates one
+`Student` record. The same person enrolling in another program (or
+at another branch) is a separate row — the brief's student list
+shows each enrolment with its own program, payable, paid and due.
+The mobile number is therefore not unique; it is indexed because
+the M5 list searches by mobile.
+
+### Snapshot rows, CourseId without a foreign key
+
+Each chosen course contributes a `StudentCourse` row with the
+course's name and fee at enrolment time, its discount share and its
+payable. The `CourseId` is stored for traceability only and has no
+foreign key: the snapshot is the source of truth for the student's
+money, never the live course row, so a later fee change cannot reach
+it. The branch and program foreign keys are delete-restricted —
+ledger data must never cascade away (no delete endpoint exists, but
+the database is the backstop).
+
+### Discount split: largest remainder
+
+The brief defines only the total discount
+(`totalFee × discountPercent ÷ 100`, rounded half-up), but the
+enrolment screen must show a discount per course. The total is
+split by the largest-remainder method: each course's exact share is
+floored, and the remaining whole taka go one at a time to the
+largest fractional remainders, ties broken by course order. That
+guarantees the per-course discounts always sum to exactly the
+defined total, and no per-course payable ever goes negative (a
+course's discount never exceeds its fee). The split is a pure
+function (`EnrollmentPricing`), unit-tested directly.
+
+### Mobile numbers are normalized
+
+A mobile is stored with spaces and hyphens removed and an optional
+leading '+' kept, and must be 10–15 digits. Reason: a number typed
+with spaces must still match when searched (M5). Validation
+rejects anything else with a 400.
+
+### Discount percent: decimal, 0–100, max 2 decimals
+
+Stored as `numeric(5,2)`. Missing means no discount (0). More than
+2 decimals, below 0 or above 100 is a 400. The response echoes the
+percentage, the totals, `totalPaid` 0 and `due` equal to the total
+payable — payments arrive in M7, so nothing has been paid yet.
+
+### A course outside the program is a 400, not a 404
+
+The enrolment is about one program's courses, so a requested course
+id that is not part of the chosen program is a validation error
+(400). Only an unknown branch or program id is a 404.
+
+### The branch dropdown sits at the top of the page
+
+The brief's cashier branch picker (top of the page) is added with
+this screen, because enrolment is the first screen that needs it:
+the cashier picks their branch once, and the enrolment happens at
+that branch. Payments (M7) reuse the same picker. The enrolment
+button stays disabled until a branch is picked.
+
+### Migrations: hand-written in M4
+
+The `AddStudents` migration was written by hand, same as M2/M3 (no
+`dotnet-ef` tool download in the sandbox). It was verified by
+applying it to a scratch database in the verification run.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2/M3: no PostgreSQL server exists in this sandbox, so the
+API tests boot the real API through `WebApplicationFactory` and
+swap the Npgsql `DbContext` for SQLite in-memory. The final audit
+(M12) must still exercise the API once against real PostgreSQL via
+`docker compose up`.

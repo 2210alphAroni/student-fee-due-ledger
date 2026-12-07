@@ -77,7 +77,8 @@ dotnet test
 
 M2 adds API tests (WebApplicationFactory + SQLite in-memory) and a
 migration test. M3 adds program domain, service and API tests (59 new
-tests, 92 in total). No PostgreSQL server is needed to run the tests:
+tests, 92 in total). M4 adds enrolment domain, service and API tests
+(81 new tests, 173 in total). No PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
 is provider-agnostic (no raw SQL), so the same code runs against
@@ -91,7 +92,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–5 of 11)
+## API (implemented: 1–6 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -100,7 +101,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 3 | `POST /programs` | Create a program with courses | ✅ M3 |
 | 4 | `GET /programs` | List programs with courses and current fees | ✅ M3 |
 | 5 | `PATCH /courses/{courseId}` | Change a course fee | ✅ M3 |
-| 6 | `POST /students` | Enrol a student | M4 |
+| 6 | `POST /students` | Enrol a student | ✅ M4 |
 | 7 | `GET /students` | List students with due | M5 |
 | 8 | `GET /students/{studentId}` | Full student account | M6 |
 | 9 | `POST /students/{studentId}/payments` | Take a payment | M7 |
@@ -121,7 +122,10 @@ feature at a time (never the whole project at once).
   alphabetically by name; courses keep their creation order
   (`Position`). A fee change touches only the course's current fee —
   enrolment snapshots fees in M4, so enrolled students are unaffected.
-- **M4 — Enrollment**: `POST /students` + Enrollment screen.
+- **M4 — Enrollment** (done): `POST /students` + Enrollment screen.
+  Course fees are snapshotted at enrolment; discount is split across
+  courses by largest remainder; the cashier's branch dropdown sits at
+  the top of the page and enrolment happens at that branch.
 - **M5 — Student list & search**: `GET /students` + list screen.
 - **M6 — Student details**: `GET /students/{id}` + details screen.
 - **M7 — Take payment**: `POST /students/{id}/payments`, receipt-number

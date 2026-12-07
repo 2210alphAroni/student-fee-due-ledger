@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using StudentFeeLedger.Application.Branches;
 using StudentFeeLedger.Application.Programs;
+using StudentFeeLedger.Application.Students;
 
 namespace StudentFeeLedger.Application;
 
@@ -17,6 +18,7 @@ public static class DependencyInjection
     {
         services.AddScoped<BranchService>();
         services.AddScoped<ProgramService>();
+        services.AddScoped<StudentService>();
         return services;
     }
 }

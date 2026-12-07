@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using StudentFeeLedger.Application.Branches;
 using StudentFeeLedger.Application.Programs;
+using StudentFeeLedger.Application.Students;
 using StudentFeeLedger.Infrastructure.Persistence;
 using StudentFeeLedger.Infrastructure.Persistence.Repositories;
 
@@ -24,6 +25,7 @@ public static class DependencyInjection
 
         services.AddScoped<IBranchRepository, BranchRepository>();
         services.AddScoped<IProgramRepository, ProgramRepository>();
+        services.AddScoped<IStudentRepository, StudentRepository>();
 
         return services;
     }

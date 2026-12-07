@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using StudentFeeLedger.Domain.Branches;
 using StudentFeeLedger.Domain.Programs;
+using StudentFeeLedger.Domain.Students;
 using StudentFeeLedger.Infrastructure.Persistence.Configurations;
 
 namespace StudentFeeLedger.Infrastructure.Persistence;
@@ -23,11 +24,17 @@ public sealed class LedgerDbContext : DbContext
 
     public DbSet<Course> Courses => Set<Course>();
 
+    public DbSet<Student> Students => Set<Student>();
+
+    public DbSet<StudentCourse> StudentCourses => Set<StudentCourse>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfiguration(new BranchConfiguration());
         modelBuilder.ApplyConfiguration(new ProgramConfiguration());
         modelBuilder.ApplyConfiguration(new CourseConfiguration());
+        modelBuilder.ApplyConfiguration(new StudentConfiguration());
+        modelBuilder.ApplyConfiguration(new StudentCourseConfiguration());
         base.OnModelCreating(modelBuilder);
     }
 }

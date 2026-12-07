@@ -115,6 +115,88 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("programs", (string)null);
             });
 
+        modelBuilder.Entity("StudentFeeLedger.Domain.Students.Student", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("BranchId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<decimal>("DiscountPercent")
+                    .HasColumnType("numeric(5,2)");
+
+                b.Property<string>("Mobile")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<Guid>("ProgramId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("TotalDiscount")
+                    .HasColumnType("integer");
+
+                b.Property<int>("TotalFee")
+                    .HasColumnType("integer");
+
+                b.Property<int>("TotalPayable")
+                    .HasColumnType("integer");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BranchId");
+
+                b.HasIndex("Mobile");
+
+                b.HasIndex("ProgramId");
+
+                b.ToTable("students", (string)null);
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Students.StudentCourse", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("CourseId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("CourseName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<int>("Discount")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Fee")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Payable")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Position")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("StudentId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StudentId");
+
+                b.ToTable("student_courses", (string)null);
+            });
+
         modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Course", b =>
             {
                 b.HasOne("StudentFeeLedger.Domain.Programs.Program", "Program")
@@ -128,6 +210,34 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Program", b =>
             {
+                b.Navigation("Courses");
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Students.StudentCourse", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Students.Student", "Student")
+                    .WithMany("Courses")
+                    .HasForeignKey("StudentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Student");
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Students.Student", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Branches.Branch", null)
+                    .WithMany()
+                    .HasForeignKey("BranchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("StudentFeeLedger.Domain.Programs.Program", null)
+                    .WithMany()
+                    .HasForeignKey("ProgramId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
                 b.Navigation("Courses");
             });
 #pragma warning restore 612, 618

@@ -1,0 +1,222 @@
+using StudentFeeLedger.Application.Common;
+using StudentFeeLedger.Domain.Students;
+
+namespace StudentFeeLedger.Application.Students;
+
+/// <summary>
+/// Enrolment use case: POST /students. All request-shape validation
+/// happens here and is collected into one
+/// <see cref="ValidationException"/> (400) so a form can show every
+/// problem at once. Unknown branch or program is a 404; a course
+/// that is not part of the chosen program is a 400. The enrolment
+/// itself — fee snapshot, discount split, totals — is computed by
+/// the <see cref="Student"/> aggregate, so the service never does
+/// money arithmetic.
+/// </summary>
+public sealed class StudentService
+{
+    private readonly IStudentRepository _students;
+
+    public StudentService(IStudentRepository students)
+    {
+        _students = students;
+    }
+
+    public async Task<StudentResponse> EnrollStudentAsync(EnrollStudentRequest? request, CancellationToken cancellationToken = default)
+    {
+        var shape = ValidateShape(request);
+
+        var branch = await _students.GetBranchAsync(shape.BranchId, cancellationToken);
+        if (branch is null)
+        {
+            throw new BranchNotFoundException(shape.BranchId);
+        }
+
+        var program = await _students.GetProgramAsync(shape.ProgramId, cancellationToken);
+        if (program is null)
+        {
+            throw new ProgramNotFoundException(shape.ProgramId);
+        }
+
+        var courses = ValidateCourses(shape.CourseIds, program);
+        var student = Student.Enrol(
+            shape.Name,
+            shape.Mobile,
+            shape.BranchId,
+            shape.ProgramId,
+            courses,
+            shape.DiscountPercent,
+            DateTimeOffset.UtcNow);
+
+        var created = await _students.CreateAsync(student, cancellationToken);
+        return StudentResponse.From(created);
+    }
+
+    /// <summary>
+    /// Validates everything that does not need the database: name,
+    /// mobile, ids present, discount range and scale, course ids
+    /// present and not duplicated. Returns the cleaned values.
+    /// </summary>
+    private static ValidatedEnrolment ValidateShape(EnrollStudentRequest? request)
+    {
+        var errors = new Dictionary<string, string[]>();
+
+        if (request is null)
+        {
+            throw new ValidationException("student", "Student details are required.");
+        }
+
+        string? name = null;
+        if (string.IsNullOrWhiteSpace(request.Name))
+        {
+            errors["name"] = ["Student name is required."];
+        }
+        else
+        {
+            name = request.Name.Trim();
+            if (name.Length > Student.MaxNameLength)
+            {
+                errors["name"] = [$"Student name must be at most {Student.MaxNameLength} characters long."];
+            }
+        }
+
+        string? mobile = null;
+        if (string.IsNullOrWhiteSpace(request.Mobile))
+        {
+            errors["mobile"] = ["Mobile number is required."];
+        }
+        else
+        {
+            try
+            {
+                mobile = Student.NormalizeMobile(request.Mobile);
+            }
+            catch (ArgumentException)
+            {
+                errors["mobile"] = ["Mobile number must be 10–15 digits, with an optional leading '+'."];
+            }
+        }
+
+        Guid branchId = Guid.Empty;
+        if (request.BranchId is null || request.BranchId.Value == Guid.Empty)
+        {
+            errors["branchId"] = ["Branch is required."];
+        }
+        else
+        {
+            branchId = request.BranchId.Value;
+        }
+
+        Guid programId = Guid.Empty;
+        if (request.ProgramId is null || request.ProgramId.Value == Guid.Empty)
+        {
+            errors["programId"] = ["Program is required."];
+        }
+        else
+        {
+            programId = request.ProgramId.Value;
+        }
+
+        List<Guid> courseIds = [];
+        if (request.CourseIds is null || request.CourseIds.Count == 0)
+        {
+            errors["courses"] = ["At least one course is required."];
+        }
+        else
+        {
+            var seen = new HashSet<Guid>();
+            for (var i = 0; i < request.CourseIds.Count; i++)
+            {
+                var courseId = request.CourseIds[i];
+                if (courseId == Guid.Empty)
+                {
+                    errors[$"courses[{i}]"] = ["Course id is required."];
+                }
+                else if (!seen.Add(courseId))
+                {
+                    errors[$"courses[{i}]"] = ["A course can be chosen only once."];
+                }
+                else
+                {
+                    courseIds.Add(courseId);
+                }
+            }
+        }
+
+        var discountPercent = request.DiscountPercent ?? 0m;
+        if (request.DiscountPercent is not null)
+        {
+            if (request.DiscountPercent.Value < 0 || request.DiscountPercent.Value > 100)
+            {
+                errors["discountPercent"] = ["Discount must be between 0 and 100."];
+            }
+            else if (request.DiscountPercent.Value * 100m != decimal.Truncate(request.DiscountPercent.Value * 100m))
+            {
+                errors["discountPercent"] = ["Discount must have at most 2 decimal places."];
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        return new ValidatedEnrolment(name!, mobile!, branchId, programId, courseIds, discountPercent);
+    }
+
+    /// <summary>
+    /// Checks every requested course id against the program's
+    /// courses and returns the chosen courses in program order
+    /// (Position), with their current fees — the snapshot input for
+    /// <see cref="Student.Enrol"/>. A course that is not part of
+    /// this program is a validation error (400), not a 404: the
+    /// request is about this program's courses.
+    /// </summary>
+    private static List<(Guid CourseId, string CourseName, int Fee, int Position)> ValidateCourses(
+        List<Guid> courseIds,
+        Domain.Programs.Program program)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var chosen = new List<(Guid, string, int, int)>();
+
+        var byId = program.Courses.ToDictionary(c => c.Id);
+        for (var i = 0; i < courseIds.Count; i++)
+        {
+            var courseId = courseIds[i];
+            if (!byId.TryGetValue(courseId, out var course))
+            {
+                errors[$"courses[{i}]"] = ["This course is not part of the selected program."];
+            }
+            else
+            {
+                chosen.Add((course.Id, course.Name, course.Fee, course.Position));
+            }
+        }
+
+        // The total fee must fit in an int (the stored type). A sum
+        // of ordinary course fees never comes close, but the check
+        // keeps an absurd total a 400 instead of a silent overflow.
+        if (errors.Count == 0 && chosen.Sum(c => (long)c.Item3) > int.MaxValue)
+        {
+            errors["courses"] = ["Total fee is too large."];
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        // Program order, not request order: the snapshot rows (and
+        // the response) are deterministic.
+        chosen.Sort((a, b) => a.Item4.CompareTo(b.Item4));
+        return chosen;
+    }
+
+    private sealed record ValidatedEnrolment(
+        string Name,
+        string Mobile,
+        Guid BranchId,
+        Guid ProgramId,
+        List<Guid> CourseIds,
+        decimal DiscountPercent);
+}

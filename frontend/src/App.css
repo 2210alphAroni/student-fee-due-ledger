@@ -220,3 +220,89 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 1.5rem;
+  padding: 0.75rem 1rem;
+  background: #f0f0f0;
+  border-radius: 4px;
+}
+
+.topbar label {
+  font-weight: 600;
+}
+
+.topbar select {
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.enroll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.enroll-form label {
+  font-weight: 600;
+}
+
+.enroll-form > input,
+.enroll-form > select {
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #999;
+  border-radius: 4px;
+}
+
+.enroll-form button {
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  border: 1px solid #1a1a1a;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #fff;
+  cursor: pointer;
+}
+
+.enroll-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.enrollment-result {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #1a6b1a;
+  border-radius: 4px;
+}
+
+.enrollment-result h3 {
+  margin-top: 0;
+}
+
+.fee-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+
+.fee-table th,
+.fee-table td {
+  padding: 0.5rem;
+  border-bottom: 1px solid #eee;
+  text-align: left;
+}
+
+.fee-table tfoot td {
+  font-weight: 700;
+  border-bottom: none;
+}

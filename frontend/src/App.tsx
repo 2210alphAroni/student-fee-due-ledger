@@ -38,6 +38,30 @@ type CourseRow = {
   fee: string
 }
 
+type EnrolledCourse = {
+  courseId: string
+  courseName: string
+  fee: number
+  discount: number
+  payable: number
+}
+
+type EnrollmentResult = {
+  id: string
+  name: string
+  mobile: string
+  branchId: string
+  programId: string
+  discountPercent: number
+  totalFee: number
+  totalDiscount: number
+  totalPayable: number
+  totalPaid: number
+  due: number
+  courses: EnrolledCourse[]
+  createdAtUtc: string
+}
+
 type ApiError = {
   error?: string
   errors?: Record<string, string[]>
@@ -75,6 +99,20 @@ function App() {
   const [feeSaving, setFeeSaving] = useState<Record<string, boolean>>({})
   const [feeError, setFeeError] = useState<string | null>(null)
   const [feeMessage, setFeeMessage] = useState<string | null>(null)
+
+  // The cashier's working branch, picked once from the dropdown at
+  // the top of the page (brief §1.3). Enrolment — and later payments
+  // — happen at this branch.
+  const [selectedBranchId, setSelectedBranchId] = useState('')
+
+  const [enrollName, setEnrollName] = useState('')
+  const [enrollMobile, setEnrollMobile] = useState('')
+  const [enrollProgramId, setEnrollProgramId] = useState('')
+  const [enrollCourseIds, setEnrollCourseIds] = useState<string[]>([])
+  const [enrollDiscount, setEnrollDiscount] = useState('')
+  const [enrolling, setEnrolling] = useState(false)
+  const [enrollError, setEnrollError] = useState<string | null>(null)
+  const [enrollment, setEnrollment] = useState<EnrollmentResult | null>(null)
 
   const loadBranches = useCallback(async () => {
     if (!apiUrl) {
@@ -220,6 +258,77 @@ function App() {
     }
   }
 
+  async function enrollStudent() {
+    if (!apiUrl || enrolling) return
+    const trimmedName = enrollName.trim()
+    const trimmedMobile = enrollMobile.trim()
+    if (!selectedBranchId) {
+      setEnrollError('আগে উপরে থেকে ব্রাঞ্চ বাছুন।')
+      return
+    }
+    if (!trimmedName) {
+      setEnrollError('স্টুডেন্টের নাম লিখুন।')
+      return
+    }
+    if (!trimmedMobile) {
+      setEnrollError('মোবাইল নম্বর লিখুন।')
+      return
+    }
+    if (!enrollProgramId) {
+      setEnrollError('প্রোগ্রাম বাছুন।')
+      return
+    }
+    if (enrollCourseIds.length === 0) {
+      setEnrollError('অন্তত একটা কোর্স বাছুন।')
+      return
+    }
+    let discountPercent: number | null = null
+    const rawDiscount = enrollDiscount.trim()
+    if (rawDiscount !== '') {
+      if (!/^\d+(\.\d{1,2})?$/.test(rawDiscount)) {
+        setEnrollError('ডিসকাউন্ট ০ থেকে ১০০-এর মধ্যে লিখুন, দশমিকের পর সর্বোচ্চ ২ ঘর।')
+        return
+      }
+      discountPercent = Number(rawDiscount)
+      if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) {
+        setEnrollError('ডিসকাউন্ট ০ থেকে ১০০-এর মধ্যে লিখুন।')
+        return
+      }
+    }
+    setEnrolling(true)
+    setEnrollError(null)
+    setEnrollment(null)
+    try {
+      const res = await fetch(`${apiUrl}/students`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: trimmedName,
+          mobile: trimmedMobile,
+          branchId: selectedBranchId,
+          programId: enrollProgramId,
+          courseIds: enrollCourseIds,
+          discountPercent,
+        }),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as ApiError | null
+        setEnrollError(apiErrorMessage(data))
+        return
+      }
+      const created = (await res.json()) as EnrollmentResult
+      setEnrollment(created)
+      setEnrollName('')
+      setEnrollMobile('')
+      setEnrollCourseIds([])
+      setEnrollDiscount('')
+    } catch {
+      setEnrollError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
+    } finally {
+      setEnrolling(false)
+    }
+  }
+
   async function createBranch() {
     if (!apiUrl || saving) return
     const trimmed = name.trim()
@@ -262,6 +371,26 @@ function App() {
       <p>
         Backend API: <code>{apiUrl ?? 'not configured'}</code>
       </p>
+
+      <header className="topbar" aria-label="ব্রাঞ্চ বাছুন">
+        <label htmlFor="working-branch">আপনার ব্রাঞ্চ</label>
+        <select
+          id="working-branch"
+          value={selectedBranchId}
+          onChange={(e) => setSelectedBranchId(e.target.value)}
+          disabled={loading || branches.length === 0}
+        >
+          <option value="">— ব্রাঞ্চ বাছুন —</option>
+          {branches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+        {branches.length === 0 && !loading && (
+          <span className="note">আগে নিচে থেকে একটা ব্রাঞ্চ তৈরি করুন।</span>
+        )}
+      </header>
 
       <section className="setup" aria-label="ব্রাঞ্চ সেটআপ">
         <h2>সেটআপ — ব্রাঞ্চ</h2>
@@ -453,8 +582,165 @@ function App() {
         </p>
       </section>
 
+      <section className="setup" aria-label="ভর্তি">
+        <h2>ভর্তি</h2>
+        <p className="note">
+          ভর্তি হবে উপরে বাছা ব্রাঞ্চে
+          {selectedBranchId
+            ? ` — ${branches.find((b) => b.id === selectedBranchId)?.name ?? ''}`
+            : ' — আগে ব্রাঞ্চ বাছুন'}।
+        </p>
+
+        <form
+          className="enroll-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void enrollStudent()
+          }}
+        >
+          <label htmlFor="enroll-name">স্টুডেন্টের নাম</label>
+          <input
+            id="enroll-name"
+            type="text"
+            value={enrollName}
+            maxLength={100}
+            placeholder="যেমন: রহিম উদ্দিন"
+            onChange={(e) => setEnrollName(e.target.value)}
+            disabled={enrolling}
+          />
+
+          <label htmlFor="enroll-mobile">মোবাইল নম্বর</label>
+          <input
+            id="enroll-mobile"
+            type="tel"
+            value={enrollMobile}
+            maxLength={20}
+            placeholder="যেমন: 01712345678"
+            onChange={(e) => setEnrollMobile(e.target.value)}
+            disabled={enrolling}
+          />
+
+          <label htmlFor="enroll-program">প্রোগ্রাম</label>
+          <select
+            id="enroll-program"
+            value={enrollProgramId}
+            onChange={(e) => {
+              setEnrollProgramId(e.target.value)
+              setEnrollCourseIds([])
+              setEnrollment(null)
+            }}
+            disabled={enrolling || programsLoading || programs.length === 0}
+          >
+            <option value="">— প্রোগ্রাম বাছুন —</option>
+            {programs.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          {programs.length === 0 && !programsLoading && (
+            <p className="note">আগে সেটআপ থেকে একটা প্রোগ্রাম তৈরি করুন।</p>
+          )}
+
+          {enrollProgramId && (
+            <>
+              <h3>কোর্স বাছুন</h3>
+              <ul className="course-list">
+                {programs
+                  .find((p) => p.id === enrollProgramId)
+                  ?.courses.map((c) => (
+                    <li key={c.id}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={enrollCourseIds.includes(c.id)}
+                          onChange={(e) =>
+                            setEnrollCourseIds((prev) =>
+                              e.target.checked
+                                ? [...prev, c.id]
+                                : prev.filter((id) => id !== c.id),
+                            )
+                          }
+                          disabled={enrolling}
+                        />{' '}
+                        {c.name} — {c.fee} টাকা
+                      </label>
+                    </li>
+                  ))}
+              </ul>
+            </>
+          )}
+
+          <label htmlFor="enroll-discount">ডিসকাউন্ট % (ঐচ্ছিক)</label>
+          <input
+            id="enroll-discount"
+            type="text"
+            inputMode="decimal"
+            value={enrollDiscount}
+            placeholder="যেমন: 15 বা 12.5 (খালি রাখলে ডিসকাউন্ট নেই)"
+            onChange={(e) => setEnrollDiscount(e.target.value)}
+            disabled={enrolling}
+          />
+
+          <button
+            type="submit"
+            disabled={
+              enrolling ||
+              !selectedBranchId ||
+              enrollName.trim() === '' ||
+              enrollMobile.trim() === '' ||
+              !enrollProgramId ||
+              enrollCourseIds.length === 0
+            }
+          >
+            {enrolling ? 'ভর্তি হচ্ছে…' : 'ভর্তি করুন'}
+          </button>
+        </form>
+        {enrollError && <p className="error" role="alert">{enrollError}</p>}
+
+        {enrollment && (
+          <div className="enrollment-result" role="status">
+            <h3>ভর্তি হয়েছে — {enrollment.name}</h3>
+            <p>
+              মোবাইল: {enrollment.mobile} · ডিসকাউন্ট: {enrollment.discountPercent}%
+            </p>
+            <table className="fee-table">
+              <thead>
+                <tr>
+                  <th>কোর্স</th>
+                  <th>ফি</th>
+                  <th>ডিসকাউন্ট</th>
+                  <th>দিতে হবে</th>
+                </tr>
+              </thead>
+              <tbody>
+                {enrollment.courses.map((c) => (
+                  <tr key={c.courseId}>
+                    <td>{c.courseName}</td>
+                    <td>{c.fee} টাকা</td>
+                    <td>{c.discount} টাকা</td>
+                    <td>{c.payable} টাকা</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>মোট</td>
+                  <td>{enrollment.totalFee} টাকা</td>
+                  <td>{enrollment.totalDiscount} টাকা</td>
+                  <td>{enrollment.totalPayable} টাকা</td>
+                </tr>
+              </tfoot>
+            </table>
+            <p>
+              মোট বাকি: <strong>{enrollment.due} টাকা</strong> (এখনো কিছু জমা হয়নি)।
+            </p>
+          </div>
+        )}
+      </section>
+
       <p className="note">
-        Milestone 3 — program &amp; course management. More screens arrive
+        Milestone 4 — enrollment. More screens arrive
         in the next milestones.
       </p>
     </main>
