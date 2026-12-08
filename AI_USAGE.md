@@ -517,5 +517,10 @@ transactions). See `DECISIONS.md`.
   real PostgreSQL + Redis) is proven only by design + the
   service-level parallel test here, not by a live two-instance
   run — that run belongs to M12.
-- ✅ Pushed to GitHub (commit TBD, "Milestone 7: Take payment
-  (POST /students/{id}/payments, receipts, concurrency)").
+- ✅ Pushed to GitHub (commit d19d1756, "Milestone 7: Take payment
+  (POST /students/{id}/payments, receipts, concurrency)"); remote
+  verified with `list_commits` (head is d19d1756, on top of M6's
+  942561d) and `get_file_contents` of the endpoint file (contains
+  `TakePaymentAsync`, `UnprocessableEntity`, the `/payments` route)
+  and the frontend (contains the "টাকা নাও" form, `takePayment`
+  and the receipt-number success message).
