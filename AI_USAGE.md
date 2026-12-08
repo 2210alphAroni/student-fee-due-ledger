@@ -1032,8 +1032,11 @@ transactions). See `DECISIONS.md`.
   only the false positive "enrollment" (contains "llm").
   No background workers, no outbound HTTP calls from the
   product.
-- ✅ Pushed to GitHub (commit PLACEHOLDER_M12_SHA, "Milestone
-  12: Final audit (CORS fix, ValidationException
-  consolidation, real-stack verification, --base-url load
-  test)"); remote verified with `list_commits` and
-  `get_file_contents`.
+- ✅ Pushed to GitHub (commit
+  338db4a42324a08d20e6b4d681bb6689a9d60aca, "Milestone 12: Final
+  audit (CORS fix, ValidationException consolidation, real-stack
+  verification, --base-url load test)"); remote verified with
+  `list_commits` (head is 338db4a4, on top of M11's 91913f21) and
+  `get_file_contents` (the new
+  `load-test/results-real-stack.json` exists on the remote with
+  the real-stack numbers).
