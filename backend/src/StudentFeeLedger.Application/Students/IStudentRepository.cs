@@ -1,4 +1,5 @@
 using StudentFeeLedger.Domain.Branches;
+using StudentFeeLedger.Domain.Payments;
 using StudentFeeLedger.Domain.Programs;
 using StudentFeeLedger.Domain.Students;
 
@@ -50,11 +51,49 @@ public interface IStudentRepository
     /// DateTimeOffset.)
     /// </summary>
     Task<IReadOnlyList<StudentListRow>> ListAsync(string? search, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes a payment from a student, atomically: the due check,
+    /// the receipt-number allocation and the payment insert run in
+    /// one serializable transaction, so two concurrent payments can
+    /// never overpay the student and can never receive the same
+    /// receipt number. Throws <see cref="StudentNotFoundException"/>
+    /// for an unknown student, <see cref="BranchNotFoundException"/>
+    /// for an unknown branch, <see cref="PaymentExceedsDueException"/>
+    /// when the amount is larger than the remaining due, and
+    /// <see cref="ReceiptSequenceExhaustedException"/> when the
+    /// branch has no receipt numbers left. A failed payment consumes
+    /// no receipt number — the counter and the insert commit or roll
+    /// back together.
+    /// </summary>
+    Task<PaymentResult> TakePaymentAsync(
+        Guid studentId,
+        Guid branchId,
+        int amount,
+        DateTimeOffset receivedAtUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every payment for one student, oldest first (by
+    /// <c>ReceivedAtUtc</c>, then receipt number). Reversals are
+    /// listed separately by the reversal feature (M8); until then
+    /// every payment counts towards the total paid.
+    /// </summary>
+    Task<IReadOnlyList<Payment>> ListPaymentsAsync(Guid studentId, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// The outcome of taking a payment: the created payment, the name
+/// of the branch counter where the money was taken, and the
+/// student's totals after this payment.
+/// </summary>
+public sealed record PaymentResult(Payment Payment, string BranchName, int TotalPaid, int Due);
 
 /// <summary>
 /// One row of the student list: the enrolment plus the names the
 /// list shows. The program and branch names come from joins — the
 /// foreign keys are delete-restricted, so every enrolment has both.
+/// <see cref="TotalPaid"/> is the sum of the student's payments
+/// (all of them count until reversals arrive in M8).
 /// </summary>
-public sealed record StudentListRow(Student Student, string BranchName, string ProgramName);
+public sealed record StudentListRow(Student Student, string BranchName, string ProgramName, int TotalPaid);

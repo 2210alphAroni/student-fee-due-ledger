@@ -1,6 +1,7 @@
 using StudentFeeLedger.Application.Common;
 using StudentFeeLedger.Application.Students;
 using StudentFeeLedger.Domain.Branches;
+using StudentFeeLedger.Domain.Payments;
 using StudentFeeLedger.Domain.Students;
 
 namespace StudentFeeLedger.Tests;
@@ -37,7 +38,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ReturnsResponse_WithSnapshotAndTotals()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var created = await service.EnrollStudentAsync(ValidRequest(
@@ -69,7 +70,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_TrimsName_AndNormalizesMobile()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var created = await service.EnrollStudentAsync(new(
@@ -89,7 +90,7 @@ public sealed class StudentServiceTests
     [Fact]
     public async Task EnrollStudent_ThrowsValidationException_WhenRequestNull()
     {
-        var service = new StudentService(SeededRepository());
+        var service = new StudentService(SeededRepository(), new FakeStudentOperationLock());
 
         await Assert.ThrowsAsync<ValidationException>(() => service.EnrollStudentAsync(null));
     }
@@ -101,7 +102,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenNameMissingOrBlank(string? name)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -119,7 +120,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenNameTooLong()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -142,7 +143,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenMobileMissingOrInvalid(string? mobile)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -160,7 +161,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenBranchMissing()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -178,7 +179,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsBranchNotFound_WhenBranchUnknown()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         await Assert.ThrowsAsync<BranchNotFoundException>(() =>
@@ -195,7 +196,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenProgramMissing()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
             service.EnrollStudentAsync(new(
@@ -212,7 +213,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsProgramNotFound_WhenProgramUnknown()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
 
         await Assert.ThrowsAsync<ProgramNotFoundException>(() =>
             service.EnrollStudentAsync(new(
@@ -230,7 +231,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenCoursesMissingOrEmpty(bool nullCourses)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -248,7 +249,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenCourseChosenTwice()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
         var courseId = program!.Courses[0].Id;
 
@@ -267,7 +268,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenCourseNotInProgram()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -288,7 +289,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_ThrowsValidationException_WhenDiscountInvalid(decimal percent)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
@@ -306,7 +307,7 @@ public sealed class StudentServiceTests
     public async Task EnrollStudent_CollectsAllErrors_AtOnce()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
 
         var ex = await Assert.ThrowsAsync<ValidationException>(() =>
             service.EnrollStudentAsync(new("", "123", null, null, null, 150m)));
@@ -334,7 +335,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_ReturnsAll_WithNamesTotalsAndDue()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
         await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
 
@@ -365,7 +366,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_SearchByName_IsPartialAndCaseInsensitive(string search)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
         await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
 
@@ -382,7 +383,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_SearchByMobile_IsPartialAndIgnoresSpacesAndHyphens(string search)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
         await EnrollViaServiceAsync(service, repo, "Karim Ali", "01898765432", null);
 
@@ -396,7 +397,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_SearchNoMatch_ReturnsEmpty()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         await EnrollViaServiceAsync(service, repo, "Rahim Uddin", "01712345678", 15m);
 
         var list = await service.ListStudentsAsync("Zubair");
@@ -410,7 +411,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_BlankSearch_PassesNullToRepository(string? search)
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
 
         await service.ListStudentsAsync(search);
 
@@ -421,7 +422,7 @@ public sealed class StudentServiceTests
     public async Task ListStudents_TrimsSearch_BeforeRepository()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
 
         await service.ListStudentsAsync("  rahim  ");
 
@@ -432,7 +433,7 @@ public sealed class StudentServiceTests
     public async Task GetStudentDetails_ReturnsSnapshotBreakdownTotalsAndNames()
     {
         var repo = SeededRepository();
-        var service = new StudentService(repo);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
         var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
         var created = await service.EnrollStudentAsync(ValidRequest(
             repo.BranchId,
@@ -463,7 +464,7 @@ public sealed class StudentServiceTests
         Assert.Equal(20000, details.Courses[1].Fee);
         Assert.Equal(3000, details.Courses[1].Discount);
         Assert.Equal(17000, details.Courses[1].Payable);
-        // No payments or reversals exist yet (M7/M8).
+        // No payments were taken in this test (reversals arrive in M8).
         Assert.Empty(details.Payments);
         Assert.Empty(details.Reversals);
     }
@@ -471,7 +472,7 @@ public sealed class StudentServiceTests
     [Fact]
     public async Task GetStudentDetails_ThrowsStudentNotFoundException_WhenUnknownId()
     {
-        var service = new StudentService(SeededRepository());
+        var service = new StudentService(SeededRepository(), new FakeStudentOperationLock());
 
         var ex = await Assert.ThrowsAsync<StudentNotFoundException>(() =>
             service.GetStudentDetailsAsync(Guid.NewGuid()));
@@ -485,11 +486,370 @@ public sealed class StudentServiceTests
     /// class inside this nested class, not to the domain entity
     /// (same trap as in <c>ProgramServiceTests</c>).
     /// </summary>
+    // ---- Milestone 7: take payment ----
+
+    /// <summary>Enrols the standard student (total payable 29,750 taka) and returns the id.</summary>
+    private static async Task<Guid> EnrollStandardStudentAsync(FakeStudentRepository repo, StudentService service)
+    {
+        var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
+        var created = await service.EnrollStudentAsync(ValidRequest(
+            repo.BranchId,
+            program!.Id,
+            program.Courses.Select(c => c.Id).ToList()));
+        return created.Id;
+    }
+
+    [Fact]
+    public async Task TakePayment_ReturnsReceiptNumber_AndUpdatedTotals()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(10000, null, repo.BranchId));
+
+        Assert.Equal("0100000001", payment.ReceiptNumber);
+        Assert.Equal(10000, payment.Amount);
+        Assert.Equal(studentId, payment.StudentId);
+        Assert.Equal(repo.BranchId, payment.BranchId);
+        Assert.Equal("Dhanmondi", payment.BranchName);
+        Assert.Equal(10000, payment.TotalPaid);
+        Assert.Equal(19750, payment.Due);
+    }
+
+    [Fact]
+    public async Task TakePayment_ReceiptNumbers_AreSequentialPerBranch()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var first = await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId));
+        var second = await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId));
+
+        Assert.Equal("0100000001", first.ReceiptNumber);
+        Assert.Equal("0100000002", second.ReceiptNumber);
+        Assert.Equal(10000, second.TotalPaid);
+        Assert.Equal(19750, second.Due);
+    }
+
+    [Fact]
+    public async Task TakePayment_AtDifferentBranch_UsesThatBranchCode()
+    {
+        var repo = SeededRepository();
+        var mirpur = Branch.Create(2, "Mirpur", DateTimeOffset.UtcNow);
+        repo.SeedBranch(mirpur);
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, mirpur.Id));
+
+        Assert.Equal("0200000001", payment.ReceiptNumber);
+        Assert.Equal("Mirpur", payment.BranchName);
+    }
+
+    [Fact]
+    public async Task TakePayment_AboveDue_ThrowsPaymentExceedsDueException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var ex = await Assert.ThrowsAsync<PaymentExceedsDueException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(29751, null, repo.BranchId)));
+        Assert.Equal(29751, ex.Amount);
+        Assert.Equal(29750, ex.Due);
+    }
+
+    [Fact]
+    public async Task TakePayment_ExactlyDue_Succeeds_AndFurtherPaymentFails()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(29750, null, repo.BranchId));
+        Assert.Equal(0, payment.Due);
+
+        var ex = await Assert.ThrowsAsync<PaymentExceedsDueException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(1, null, repo.BranchId)));
+        Assert.Equal(0, ex.Due);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-100)]
+    public async Task TakePayment_InvalidAmount_ThrowsValidationException(int? amount)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(amount, null, repo.BranchId)));
+        Assert.True(ex.Errors.ContainsKey("amount"));
+    }
+
+    [Fact]
+    public async Task TakePayment_FutureReceivedAt_ThrowsValidationException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(
+                5000, DateTimeOffset.UtcNow.AddHours(1), repo.BranchId)));
+        Assert.True(ex.Errors.ContainsKey("receivedAt"));
+    }
+
+    [Fact]
+    public async Task TakePayment_ReceivedAtWithinClockSkewTolerance_Succeeds()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // 30 seconds ahead is inside the 60-second clock-skew
+        // tolerance: the cashier's clock and the server clock can
+        // differ by seconds, and a payment "now" must not be
+        // rejected for that.
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(
+            5000, DateTimeOffset.UtcNow.AddSeconds(30), repo.BranchId));
+        Assert.Equal("0100000001", payment.ReceiptNumber);
+    }
+
+    [Fact]
+    public async Task TakePayment_MissingBranch_ThrowsValidationException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, null)));
+        Assert.True(ex.Errors.ContainsKey("branchId"));
+    }
+
+    [Fact]
+    public async Task TakePayment_NullRequest_ThrowsValidationException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.TakePaymentAsync(studentId, null));
+        Assert.True(ex.Errors.ContainsKey("payment"));
+    }
+
+    [Fact]
+    public async Task TakePayment_UnknownStudent_ThrowsStudentNotFoundException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+
+        await Assert.ThrowsAsync<StudentNotFoundException>(() =>
+            service.TakePaymentAsync(Guid.NewGuid(), new TakePaymentRequest(5000, null, repo.BranchId)));
+    }
+
+    [Fact]
+    public async Task TakePayment_UnknownBranch_ThrowsBranchNotFoundException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, Guid.NewGuid())));
+    }
+
+    [Fact]
+    public async Task TakePayment_FailedPayment_ConsumesNoReceiptNumber()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // This payment fails the due check and must not consume a
+        // receipt number — the next successful payment is 00000001,
+        // not 00000002 (no gaps).
+        await Assert.ThrowsAsync<PaymentExceedsDueException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(99999, null, repo.BranchId)));
+
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId));
+        Assert.Equal("0100000001", payment.ReceiptNumber);
+    }
+
+    [Fact]
+    public async Task TakePayment_LockBusy_ThrowsStudentOperationInProgressException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock(LockAcquisitionOutcome.Busy));
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        await Assert.ThrowsAsync<StudentOperationInProgressException>(() =>
+            service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId)));
+
+        // Nothing was taken: the due is unchanged.
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(0, details.TotalPaid);
+        Assert.Equal(29750, details.Due);
+    }
+
+    [Fact]
+    public async Task TakePayment_LockStoreUnavailable_StillSucceeds()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock(LockAcquisitionOutcome.StoreUnavailable));
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // The lock store (Redis) is down, so the service falls back
+        // to database-only serialization and the payment still goes
+        // through — a payment is never refused just because the
+        // cache is down.
+        var payment = await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId));
+        Assert.Equal("0100000001", payment.ReceiptNumber);
+        Assert.Equal(5000, payment.TotalPaid);
+    }
+
+    [Fact]
+    public async Task TakePayment_ConcurrentPayments_NeverExceedDue_AndReceiptsAreUnique()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // Ten cashiers take 5,000 taka each at the same time, but
+        // the student only owes 29,750: at most five payments can
+        // succeed (5 × 5,000 = 25,000; a sixth would reach 30,000,
+        // above the due). The rest fail with 422, and no receipt
+        // number is ever handed out twice.
+        var tasks = Enumerable.Range(0, 10)
+            .Select(_ => TryTakePaymentAsync(service, studentId, repo.BranchId, 5000))
+            .ToList();
+        var results = await Task.WhenAll(tasks);
+
+        var successes = results.Where(r => r is not null).ToList();
+        Assert.Equal(5, successes.Count);
+        Assert.Equal(5, successes.Select(r => r!.ReceiptNumber).Distinct().Count());
+        Assert.Equal(
+            new[] { "0100000001", "0100000002", "0100000003", "0100000004", "0100000005" },
+            successes.Select(r => r!.ReceiptNumber).OrderBy(r => r).ToArray());
+
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(25000, details.TotalPaid);
+        Assert.Equal(4750, details.Due);
+    }
+
+    /// <summary>
+    /// Takes one payment, returning the response on success and null
+    /// when the payment is refused for exceeding the due. Any other
+    /// failure is a test failure, not an expected outcome.
+    /// </summary>
+    private static async Task<PaymentResponse?> TryTakePaymentAsync(
+        StudentService service, Guid studentId, Guid branchId, int amount)
+    {
+        try
+        {
+            return await service.TakePaymentAsync(studentId, new TakePaymentRequest(amount, null, branchId));
+        }
+        catch (PaymentExceedsDueException)
+        {
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task GetStudentDetails_AfterPayment_ShowsTotalsAndPayment()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        await service.TakePaymentAsync(studentId, new TakePaymentRequest(10000, null, repo.BranchId));
+        await service.TakePaymentAsync(studentId, new TakePaymentRequest(5000, null, repo.BranchId));
+
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(15000, details.TotalPaid);
+        Assert.Equal(14750, details.Due);
+        Assert.Equal(2, details.Payments.Count);
+        Assert.Equal("0100000001", details.Payments[0].ReceiptNumber);
+        Assert.Equal(10000, details.Payments[0].Amount);
+        Assert.Equal("0100000002", details.Payments[1].ReceiptNumber);
+        Assert.Equal(5000, details.Payments[1].Amount);
+        Assert.Empty(details.Reversals);
+    }
+
+    [Fact]
+    public async Task ListStudents_AfterPayment_ShowsTotals()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        await service.TakePaymentAsync(studentId, new TakePaymentRequest(10000, null, repo.BranchId));
+
+        var list = await service.ListStudentsAsync(null);
+        var row = Assert.Single(list);
+        Assert.Equal(10000, row.TotalPaid);
+        Assert.Equal(19750, row.Due);
+    }
+
+    /// <summary>
+    /// Fake per-student lock for service tests. By default it really
+    /// serializes (one gate for all students — stricter than the
+    /// production per-student lock, still correct), so the
+    /// concurrency test exercises the service's lock usage. It can
+    /// also be forced to report Busy or StoreUnavailable to test
+    /// those paths.
+    /// </summary>
+    private sealed class FakeStudentOperationLock : IStudentOperationLock
+    {
+        private readonly LockAcquisitionOutcome _outcome;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+
+        public FakeStudentOperationLock(LockAcquisitionOutcome outcome = LockAcquisitionOutcome.Acquired) => _outcome = outcome;
+
+        public async Task<LockAcquisition> AcquireAsync(Guid studentId, CancellationToken cancellationToken = default)
+        {
+            return _outcome switch
+            {
+                LockAcquisitionOutcome.Busy => new LockAcquisition(LockAcquisitionOutcome.Busy, Releaser: null),
+                LockAcquisitionOutcome.StoreUnavailable => new LockAcquisition(LockAcquisitionOutcome.StoreUnavailable, Releaser: null),
+                _ => await AcquireRealAsync(cancellationToken),
+            };
+        }
+
+        private async Task<LockAcquisition> AcquireRealAsync(CancellationToken cancellationToken)
+        {
+            if (!await _gate.WaitAsync(TimeSpan.FromSeconds(2), cancellationToken))
+            {
+                return new LockAcquisition(LockAcquisitionOutcome.Busy, Releaser: null);
+            }
+
+            return new LockAcquisition(LockAcquisitionOutcome.Acquired, new Releaser(_gate));
+        }
+
+        private sealed class Releaser(SemaphoreSlim gate) : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync()
+            {
+                gate.Release();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     private sealed class FakeStudentRepository : IStudentRepository
     {
         private readonly List<Branch> _branches = [];
         private readonly List<Domain.Programs.Program> _programs = [];
         private readonly List<Student> _students = [];
+        private readonly List<Payment> _payments = [];
+        private readonly Dictionary<Guid, ReceiptCounter> _counters = [];
+        private readonly object _paymentGate = new();
 
         public Guid BranchId => _branches[0].Id;
 
@@ -522,6 +882,7 @@ public sealed class StudentServiceTests
         /// In-memory mirror of the real list query: name match is
         /// case-insensitive and partial, mobile match ignores spaces
         /// and hyphens in the term; ordered by name, then id.
+        /// Total paid is the sum of the student's payments.
         /// </summary>
         public Task<IReadOnlyList<StudentListRow>> ListAsync(string? search, CancellationToken cancellationToken)
         {
@@ -543,9 +904,68 @@ public sealed class StudentServiceTests
                 .Select(s => new StudentListRow(
                     s,
                     _branches.First(b => b.Id == s.BranchId).Name,
-                    _programs.First(p => p.Id == s.ProgramId).Name))
+                    _programs.First(p => p.Id == s.ProgramId).Name,
+                    _payments.Where(p => p.StudentId == s.Id).Sum(p => p.Amount)))
                 .ToList();
             return Task.FromResult<IReadOnlyList<StudentListRow>>(rows);
         }
+
+        /// <summary>
+        /// In-memory mirror of the real payment transaction: the due
+        /// check, the receipt allocation and the insert are one
+        /// atomic step under a lock, so a failed payment never
+        /// consumes a receipt number — exactly the rule the real
+        /// serializable transaction enforces.
+        /// </summary>
+        public Task<PaymentResult> TakePaymentAsync(Guid studentId, Guid branchId, int amount, DateTimeOffset receivedAtUtc, CancellationToken cancellationToken)
+        {
+            lock (_paymentGate)
+            {
+                var student = _students.FirstOrDefault(s => s.Id == studentId)
+                    ?? throw new StudentNotFoundException(studentId);
+                var totalPaid = _payments.Where(p => p.StudentId == studentId).Sum(p => p.Amount);
+                var due = student.TotalPayable - totalPaid;
+                if (amount > due)
+                {
+                    throw new PaymentExceedsDueException(amount, due);
+                }
+
+                var branch = _branches.FirstOrDefault(b => b.Id == branchId)
+                    ?? throw new BranchNotFoundException(branchId);
+
+                if (!_counters.TryGetValue(branchId, out var counter))
+                {
+                    counter = new ReceiptCounter(branchId);
+                    _counters[branchId] = counter;
+                }
+
+                int sequence;
+                try
+                {
+                    sequence = counter.AllocateNext();
+                }
+                catch (InvalidOperationException)
+                {
+                    throw new ReceiptSequenceExhaustedException(branchId);
+                }
+
+                var payment = Payment.Create(
+                    studentId,
+                    branchId,
+                    ReceiptNumber.Format(branch.Code, sequence),
+                    amount,
+                    receivedAtUtc,
+                    DateTimeOffset.UtcNow);
+                _payments.Add(payment);
+                return Task.FromResult(new PaymentResult(payment, branch.Name, totalPaid + amount, due - amount));
+            }
+        }
+
+        public Task<IReadOnlyList<Payment>> ListPaymentsAsync(Guid studentId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Payment>>(_payments
+                .Where(p => p.StudentId == studentId)
+                .OrderBy(p => p.ReceivedAtUtc)
+                .ThenBy(p => p.ReceiptNumber)
+                .ToList());
     }
 }

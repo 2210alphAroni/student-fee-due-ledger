@@ -1,6 +1,8 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using StudentFeeLedger.Application.Students;
 using StudentFeeLedger.Domain.Branches;
+using StudentFeeLedger.Domain.Payments;
 using StudentFeeLedger.Domain.Programs;
 using StudentFeeLedger.Domain.Students;
 using StudentFeeLedger.Infrastructure.Persistence;
@@ -12,7 +14,10 @@ namespace StudentFeeLedger.Infrastructure.Persistence.Repositories;
 /// <see cref="CreateAsync"/> saves the student and its snapshot rows
 /// in one <c>SaveChanges</c> call, so an enrolment can never be left
 /// half-created. Lookups return null for unknown ids; the service
-/// turns that into the 404.
+/// turns that into the 404. <see cref="TakePaymentAsync"/> runs the
+/// due check, the receipt-number allocation and the payment insert
+/// in one serializable transaction, so a failed payment never
+/// consumes a receipt number.
 /// </summary>
 public sealed class StudentRepository : IStudentRepository
 {
@@ -92,8 +97,159 @@ public sealed class StudentRepository : IStudentRepository
             from student in students
             join branch in _db.Branches.AsNoTracking() on student.BranchId equals branch.Id
             join program in _db.Programs.AsNoTracking() on student.ProgramId equals program.Id
-            select new StudentListRow(student, branch.Name, program.Name);
+            select new StudentListRow(student, branch.Name, program.Name, 0);
 
-        return await query.ToListAsync(cancellationToken);
+        var rows = await query.ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return rows;
+        }
+
+        // Total paid per student, in one grouped query (all of a
+        // student's payments count until reversals arrive in M8).
+        // A separate query instead of a correlated subquery in the
+        // projection: the grouped sum translates identically on
+        // PostgreSQL and on the SQLite test double, and the list is
+        // small.
+        var studentIds = rows.Select(r => r.Student.Id).ToList();
+        var paidByStudent = await _db.Payments
+            .AsNoTracking()
+            .Where(p => studentIds.Contains(p.StudentId))
+            .GroupBy(p => p.StudentId)
+            .Select(g => new { StudentId = g.Key, TotalPaid = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.TotalPaid, cancellationToken);
+
+        return rows
+            .Select(r => paidByStudent.TryGetValue(r.Student.Id, out var totalPaid)
+                ? r with { TotalPaid = totalPaid }
+                : r)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Takes a payment (POST /students/{studentId}/payments, M7).
+    /// The whole operation is one serializable transaction, and it
+    /// is the single source of truth for correctness:
+    ///
+    /// 1. The student is re-read and the amount is checked against
+    ///    the live due — a 422 if the amount is above it — so no
+    ///    payment can ever push a student past fully paid.
+    /// 2. The payment branch must exist (404), because its code
+    ///    forms the first two digits of the receipt number.
+    /// 3. The per-branch receipt counter row is read and updated in
+    ///    this transaction (created the first time a branch ever
+    ///    takes a payment), so the counter and the payment commit
+    ///    or roll back together: a failed payment never consumes a
+    ///    receipt number — no gaps, no duplicates.
+    /// 4. The payment row is inserted with the new receipt number.
+    ///    The unique index on ReceiptNumber is the last line of
+    ///    defence: if two transactions somehow produced the same
+    ///    number, the second insert fails and rolls back instead
+    ///    of writing a duplicate.
+    ///
+    /// Serializable isolation also means that if two payments for
+    /// the same student race, the second transaction is rejected —
+    /// the API endpoint turns that into a 409 ("another payment
+    /// is in progress"), never into an overpayment or a duplicate
+    /// receipt.
+    /// </summary>
+    public async Task<PaymentResult> TakePaymentAsync(Guid studentId, Guid branchId, int amount, DateTimeOffset receivedAtUtc, CancellationToken cancellationToken)
+    {
+        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            var student = await _db.Students
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == studentId, cancellationToken);
+            if (student is null)
+            {
+                throw new StudentNotFoundException(studentId);
+            }
+
+            var totalPaid = await _db.Payments
+                .Where(p => p.StudentId == studentId)
+                .SumAsync(p => p.Amount, cancellationToken);
+            var due = student.TotalPayable - totalPaid;
+            if (amount > due)
+            {
+                throw new PaymentExceedsDueException(amount, due);
+            }
+
+            var branch = await _db.Branches
+                .AsNoTracking()
+                .FirstOrDefaultAsync(b => b.Id == branchId, cancellationToken);
+            if (branch is null)
+            {
+                throw new BranchNotFoundException(branchId);
+            }
+
+            var counter = await _db.ReceiptCounters
+                .FirstOrDefaultAsync(c => c.BranchId == branchId, cancellationToken);
+            if (counter is null)
+            {
+                counter = new ReceiptCounter(branchId);
+                _db.ReceiptCounters.Add(counter);
+            }
+
+            int sequence;
+            try
+            {
+                sequence = counter.AllocateNext();
+            }
+            catch (InvalidOperationException)
+            {
+                throw new ReceiptSequenceExhaustedException(branchId);
+            }
+
+            var receiptNumber = ReceiptNumber.Format(branch.Code, sequence);
+            var payment = Payment.Create(studentId, branchId, receiptNumber, amount, receivedAtUtc, DateTimeOffset.UtcNow);
+            _db.Payments.Add(payment);
+
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            return new PaymentResult(payment, branch.Name, TotalPaid: totalPaid + amount, Due: due - amount);
+        }
+        catch (DbUpdateException)
+        {
+            // The transaction could not commit: a serialization
+            // conflict (two payments for the same student raced
+            // past the lock) or a unique-receipt collision. Either
+            // way the payment did not happen and no receipt number
+            // was consumed — the cashier retries and the retry
+            // succeeds. The API maps this to 409. (The lock is the
+            // primary serialization mechanism; this is the backstop
+            // for the case where the lock store was unavailable.)
+            await transaction.RollbackAsync(cancellationToken);
+            throw new StudentOperationInProgressException(studentId);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// All payments for one student, oldest first (by received
+    /// time, then receipt number). Payments are never deleted or
+    /// edited — only reversed (M8) — so this list is the student's
+    /// full payment history. Ordered in memory after a plain read:
+    /// SQLite, the test double, cannot translate ORDER BY on
+    /// DateTimeOffset (same reason the student list orders by name,
+    /// not enrolment time); one student's payments are few, so the
+    /// in-memory sort is cheap and translates identically on
+    /// PostgreSQL.
+    /// </summary>
+    public async Task<IReadOnlyList<Payment>> ListPaymentsAsync(Guid studentId, CancellationToken cancellationToken)
+    {
+        var payments = await _db.Payments
+            .AsNoTracking()
+            .Where(p => p.StudentId == studentId)
+            .ToListAsync(cancellationToken);
+        return payments
+            .OrderBy(p => p.ReceivedAtUtc)
+            .ThenBy(p => p.ReceiptNumber)
+            .ToList();
     }
 }

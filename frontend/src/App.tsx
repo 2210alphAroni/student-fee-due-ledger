@@ -101,7 +101,8 @@ type StudentReversal = {
 
 // Full student account (GET /students/{id}, M6): the enrolment
 // snapshot with course-wise fee/discount/payable, totals, total
-// paid and due, and every payment and reversal (empty until M7/M8).
+// paid and due, and every payment and reversal (payments filled in
+// by M7, reversals empty until M8).
 type StudentDetails = {
   id: string
   name: string
@@ -125,6 +126,25 @@ type StudentDetails = {
 type ApiError = {
   error?: string
   errors?: Record<string, string[]>
+  // The 422 overpayment body also carries the numbers, so the UI
+  // can name the remaining due in Bangla without parsing text.
+  amount?: number
+  due?: number
+}
+
+// Response body for a payment (POST /students/{id}/payments, M7):
+// the receipt number and the student's totals after this payment.
+type PaymentResult = {
+  id: string
+  studentId: string
+  branchId: string
+  branchName: string
+  receiptNumber: string
+  amount: number
+  receivedAtUtc: string
+  totalPaid: number
+  due: number
+  createdAtUtc: string
 }
 
 function apiErrorMessage(data: ApiError | null): string {
@@ -182,11 +202,22 @@ function App() {
   const [searchText, setSearchText] = useState('')
 
   // Student details (M6): loaded when a row's "হিসাব দেখুন" button
-  // is clicked. Payments and reversals are empty until M7/M8.
+  // is clicked. Payments are filled in by M7; reversals stay empty
+  // until M8.
   const [detailsId, setDetailsId] = useState<string | null>(null)
   const [details, setDetails] = useState<StudentDetails | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
   const [detailsError, setDetailsError] = useState<string | null>(null)
+
+  // Take payment (M7): amount + optional receivedAt, taken at the
+  // cashier's selected branch. The button stays disabled while the
+  // request is in flight, so double-clicking "টাকা নাও" cannot
+  // create two payments; the server also serializes per student.
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentReceivedAt, setPaymentReceivedAt] = useState('')
+  const [paying, setPaying] = useState(false)
+  const [paymentError, setPaymentError] = useState<string | null>(null)
+  const [paymentSuccess, setPaymentSuccess] = useState<string | null>(null)
 
   const loadDetails = useCallback(
     async (studentId: string) => {
@@ -198,6 +229,10 @@ function App() {
       setDetails(null)
       setDetailsLoading(true)
       setDetailsError(null)
+      setPaymentAmount('')
+      setPaymentReceivedAt('')
+      setPaymentError(null)
+      setPaymentSuccess(null)
       try {
         const res = await fetch(`${apiUrl}/students/${studentId}`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -211,6 +246,107 @@ function App() {
     },
     [apiUrl],
   )
+
+  async function takePayment() {
+    if (!apiUrl || paying || !details) return
+    setPaymentError(null)
+    setPaymentSuccess(null)
+    if (!selectedBranchId) {
+      setPaymentError('আগে উপরে থেকে ব্রাঞ্চ বাছুন।')
+      return
+    }
+    const rawAmount = paymentAmount.trim()
+    if (!/^\d+$/.test(rawAmount)) {
+      setPaymentError('টাকার অংক ঠিক করে লিখুন (শুধু সংখ্যা, শূন্যের বেশি)।')
+      return
+    }
+    const amount = Number(rawAmount)
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setPaymentError('টাকার অংক শূন্যের বেশি হতে হবে।')
+      return
+    }
+    if (amount > details.due) {
+      setPaymentError(`এই টাকা বাকির চেয়ে বেশি — বাকি আছে ${details.due} টাকা।`)
+      return
+    }
+    let receivedAt: string | null = null
+    if (paymentReceivedAt !== '') {
+      const parsed = new Date(paymentReceivedAt)
+      if (Number.isNaN(parsed.getTime())) {
+        setPaymentError('সময় ঠিক করে দিন।')
+        return
+      }
+      // 60 seconds of clock-skew tolerance, matching the server:
+      // a payment "now" must not be rejected because the cashier's
+      // clock is seconds ahead of the server's.
+      if (parsed.getTime() > Date.now() + 60_000) {
+        setPaymentError('পেমেন্টের সময় ভবিষ্যতে হতে পারবে না।')
+        return
+      }
+      receivedAt = parsed.toISOString()
+    }
+    setPaying(true)
+    try {
+      const res = await fetch(`${apiUrl}/students/${details.id}/payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount,
+          receivedAt,
+          branchId: selectedBranchId,
+        }),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as ApiError | null
+        if (res.status === 422) {
+          const due = typeof data?.due === 'number' ? data.due : details.due
+          setPaymentError(`এই টাকা বাকির চেয়ে বেশি — বাকি আছে ${due} টাকা।`)
+        } else if (res.status === 409) {
+          setPaymentError('এই স্টুডেন্টের আরেকটি পেমেন্ট চলছে। একটু পরে আবার চেষ্টা করুন।')
+        } else if (data?.errors?.amount) {
+          setPaymentError('টাকার অংক ঠিক করে লিখুন (শূন্যের বেশি হতে হবে)।')
+        } else if (data?.errors?.receivedAt) {
+          setPaymentError('পেমেন্টের সময় ভবিষ্যতে হতে পারবে না।')
+        } else if (data?.errors?.branchId) {
+          setPaymentError('শাখা বেছে নিন।')
+        } else {
+          setPaymentError(apiErrorMessage(data))
+        }
+        return
+      }
+      const paid = (await res.json()) as PaymentResult
+      // Update the open account in place: the new payment joins the
+      // list (kept in received-time order, like the server's) and
+      // the totals move, without another round trip.
+      setDetails({
+        ...details,
+        totalPaid: paid.totalPaid,
+        due: paid.due,
+        payments: [
+          ...details.payments,
+          {
+            id: paid.id,
+            receiptNumber: paid.receiptNumber,
+            amount: paid.amount,
+            receivedAtUtc: paid.receivedAtUtc,
+          },
+        ].sort(
+          (a, b) =>
+            a.receivedAtUtc.localeCompare(b.receivedAtUtc) ||
+            a.receiptNumber.localeCompare(b.receiptNumber),
+        ),
+      })
+      setPaymentAmount('')
+      setPaymentReceivedAt('')
+      setPaymentSuccess(`টাকা নেওয়া হয়েছে — রসিদ নম্বর ${paid.receiptNumber}। বাকি ${paid.due} টাকা।`)
+      // The student list below shows totals too.
+      await loadStudents(searchText)
+    } catch {
+      setPaymentError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
+    } finally {
+      setPaying(false)
+    }
+  }
 
   const loadStudents = useCallback(
     async (search: string) => {
@@ -1005,6 +1141,59 @@ function App() {
                 <strong>{details.due} টাকা</strong>
               </p>
 
+              <h3>টাকা নাও</h3>
+              {details.due === 0 ? (
+                <p className="note">এই স্টুডেন্টের আর কোনো বাকি নেই — পুরো টাকা জমা হয়েছে।</p>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void takePayment()
+                  }}
+                >
+                  <label>
+                    টাকা (বাকি {details.due} টাকা)
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={details.due}
+                      value={paymentAmount}
+                      onChange={(e) => setPaymentAmount(e.target.value)}
+                      placeholder="যেমন ৫০০০"
+                      disabled={paying}
+                    />
+                  </label>
+                  <label>
+                    নেওয়ার সময় (খালি রাখলে এখন)
+                    <input
+                      type="datetime-local"
+                      value={paymentReceivedAt}
+                      onChange={(e) => setPaymentReceivedAt(e.target.value)}
+                      disabled={paying}
+                    />
+                  </label>
+                  <p className="note">
+                    {selectedBranchId
+                      ? `টাকা নেওয়া হবে এই শাখায়: ${branches.find((b) => b.id === selectedBranchId)?.name ?? ''}`
+                      : 'আগে উপরে থেকে ব্রাঞ্চ বাছুন।'}
+                  </p>
+                  <button type="submit" disabled={paying || !selectedBranchId}>
+                    {paying ? 'নেওয়া হচ্ছে…' : 'টাকা নাও'}
+                  </button>
+                  {paymentError && (
+                    <p className="error" role="alert">
+                      {paymentError}
+                    </p>
+                  )}
+                  {paymentSuccess && (
+                    <p className="success" role="status">
+                      {paymentSuccess}
+                    </p>
+                  )}
+                </form>
+              )}
+
               <h3>পেমেন্ট</h3>
               {details.payments.length === 0 ? (
                 <p className="note">এখনো কোনো পেমেন্ট হয়নি।</p>
@@ -1062,6 +1251,10 @@ function App() {
                   setDetailsId(null)
                   setDetails(null)
                   setDetailsError(null)
+                  setPaymentAmount('')
+                  setPaymentReceivedAt('')
+                  setPaymentError(null)
+                  setPaymentSuccess(null)
                 }}
               >
                 হিসাব বন্ধ করুন
@@ -1072,8 +1265,7 @@ function App() {
       )}
 
       <p className="note">
-        Milestone 6 — student details. The Take payment form arrives
-        with the next milestone.
+        Milestone 7 — take payment (receipt numbers, due check, per-student concurrency).
       </p>
     </main>
   )

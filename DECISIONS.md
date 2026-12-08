@@ -427,3 +427,158 @@ the API tests boot the real API through `WebApplicationFactory`
 and swap the Npgsql `DbContext` for SQLite in-memory. The final
 audit (M12) must still exercise the API once against real
 PostgreSQL via `docker compose up`.
+
+## M7 — Take payment
+
+### Receipt numbers: 10 digits, branch-identifiable, sequential, no gaps
+
+A receipt number is exactly 10 digits: the first two are the
+branch code (01–99, from M2) and the remaining eight are a
+per-branch sequence starting at 1 (`ReceiptNumber.Format`,
+`ReceiptNumber.MaxSequence` 99,999,999). The sequence comes from a
+`receipt_counters` row — one row per branch, holding the last
+sequence handed out — read and updated inside the same database
+transaction as the payment insert (`StudentRepository.
+TakePaymentAsync`). The counter row is created the first time a
+branch ever takes a payment. Because the counter and the payment
+commit or roll back together, a failed payment never consumes a
+number: no gaps. A unique index on `payments.receipt_number` is
+the last line of defence: if two transactions somehow produced
+the same number, the second insert fails and rolls back instead
+of writing a duplicate. The counter is a plain row, not a
+PostgreSQL sequence object: a database sequence hands out numbers
+outside the transaction, so a rolled-back payment would leave a
+gap — exactly what the brief forbids.
+
+### Due is checked inside the transaction, against live data
+
+The service validates the request shape (amount present and
+greater than zero, branch present, `receivedAt` not in the
+future) and returns 400s; the repository then re-reads the
+student and sums the payments inside the serializable
+transaction, and rejects the payment with a 422
+(`PaymentExceedsDueException`, carrying the amount and the live
+due) when the amount is above the remaining due. The check must
+live in the transaction, not in the service: between a service
+check and the insert, another payment could land and the total
+would exceed the due. Total paid is the sum of the student's
+payments — all of them count until reversals arrive in M8, when
+the sum must exclude reversed ones.
+
+### Concurrency: Redis lock coordinates, the database decides
+
+Concurrent operations on the same student must be serialized,
+and production runs multiple app instances, so an in-process lock
+is not enough. The design has two layers:
+
+1. **Redis distributed lock** (`RedisStudentOperationLock`):
+   key `student-operation-lock:{studentId}`, value a random token,
+   `SET NX PX 10000` (10-second expiry so a crashed holder can
+   never block a student forever). The holder releases it with a
+   Lua script that deletes the key only when its value is still
+   the holder's token — a lock that expired and was taken by
+   someone else is never deleted by mistake. A caller waits up to
+   2 seconds for a held lock (polling every 50 ms) and then gets
+   Busy → 409 ("another payment is in progress, try again").
+2. **The database transaction is the source of truth.** The
+   payment runs in a serializable transaction with the due check,
+   the counter update and the insert atomic, plus the unique
+   receipt index. If the lock store is unreachable, the service
+   proceeds anyway (`StoreUnavailable` → database-only
+   serialization) and the payment still succeeds — a payment is
+   never refused just because the cache is down. If two
+   transactions race past a missing lock, the loser fails to
+   commit and the repository maps the `DbUpdateException` to a
+   409, never to an overpayment or a duplicate receipt.
+
+The lock connects lazily (`ConnectionStrings:Redis`,
+`localhost:6379` in dev): the app starts and payments work with
+no Redis running at all. A failed connection attempt is not
+retried for 5 seconds, so a down Redis costs at most one
+1-second connect timeout per 5-second window instead of one per
+payment, and the lock recovers when Redis comes back
+(`AbortOnConnectFail=false`, 1-second timeouts). Release
+failures are swallowed — the 10-second expiry cleans up, and a
+payment must never fail because its lock could not be released.
+
+Honest limit: the parallel-payment property (total never exceeds
+due, receipts unique) is proven by the service-level concurrency
+test against the test double and by the serializable-transaction
+design, but true multi-instance concurrency — two app instances
+against real PostgreSQL + Redis — can only be proven in M12
+(`docker compose up`). The SQLite test double cannot run two
+write transactions on one shared in-memory connection, so no
+repository-level race test is attempted there.
+
+### The payment branch is the cashier's branch, not the enrolment branch
+
+The brief says a student pays at any branch counter, and the
+receipt number and the daily collection report both follow the
+payment's branch. So the request carries a `branchId` — the
+branch picked in the dropdown at the top of the page — which
+need not be the branch the student enrolled at. Unknown branch
+is a 404 (its code forms the first two digits of the receipt
+number). The response carries the branch name and the totals
+after the payment, so the UI updates without another round trip.
+
+### `receivedAt`: optional, never in the future, 60 seconds of tolerance
+
+Missing `receivedAt` means "now" (server time). A given value
+must not be in the future — with 60 seconds of tolerance for
+clock skew between the cashier's computer and the server, so a
+payment stamped "now" is not rejected for being seconds ahead.
+The value is stored with timezone (`timestamp with time zone`)
+and every date/time is shown in Asia/Dhaka, per the brief. The
+collection report (M9) counts the payment on its `receivedAt`
+day, which is why the field exists at all.
+
+### Error mapping: 422 carries the numbers, 409 means retry
+
+`PaymentExceedsDueException` maps to 422 with `{ error, amount,
+due }` in the body, so the UI can say in Bangla how much is
+still due without parsing text. `StudentOperationInProgress-
+Exception` (lock busy, or a transaction that could not commit)
+and `ReceiptSequenceExhaustedException` (99,999,999 payments at
+one branch — practically unreachable, but explicit rather than
+silently overflowing) map to 409. Validation failures are 400s
+through the existing `ValidationProblem` shape; unknown student
+or branch is a 404.
+
+### The frontend guards double-submit; the server guards double-payment
+
+The "টাকা নাও" button disables while the request is in flight,
+so double-clicking cannot send two requests. If two requests
+somehow reach the server anyway, the per-student lock serializes
+them and the second one re-checks the due after the first
+commits — it gets a 422 (or a 409), never a second payment for
+the same money. The form pre-checks the amount against the due
+client-side with a Bangla message, but the server is the
+authority: the form's check is convenience, not correctness.
+When the due reaches zero the form is replaced by a "no due
+left" note. On success the receipt number and the new due are
+shown, the payment joins the list, and the student list below
+reloads so its totals move too.
+
+### Two small fixes found while building M7
+
+- `Payment.Create` referenced `ReceiptNumber.IsValid(...)`, but
+  inside the `Payment` class the name `ReceiptNumber` resolves
+  to the instance property, not the static rules class — the
+  build failed with CS0120. Fixed by fully qualifying the call.
+  (A naming trap worth remembering: a property and a sibling
+  type with the same name shadow each other.)
+- `StudentRepository.ListPaymentsAsync` ordered by
+  `ReceivedAtUtc` in the query, which SQLite cannot translate
+  (ORDER BY on DateTimeOffset — the same reason the M5 student
+  list orders by name, not enrolment time). The details endpoint
+  returned 500 in the API tests until the ordering moved into
+  memory after a plain read; one student's payments are few, so
+  the in-memory sort is cheap and behaves identically on
+  PostgreSQL.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M6. No Redis runs in this sandbox, so the API tests
+also prove the lock fallback end to end: the Redis lock reports
+StoreUnavailable and every payment still goes through on the
+database transaction alone.

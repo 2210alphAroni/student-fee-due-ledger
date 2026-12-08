@@ -417,3 +417,105 @@ transactions). See `DECISIONS.md`.
   and `get_file_contents` of the endpoint file (contains
   `GetStudentDetailsAsync`) and the frontend (contains the
   "হিসাব দেখুন" button).
+
+## What AI (Muse) did in Milestone 7
+
+- Added the payment domain: `ReceiptNumber` (10-digit format,
+  branch code + per-branch sequence), `ReceiptCounter` (one row
+  per branch, allocated inside the payment transaction),
+  `Payment` (never edited or deleted — reversed in M8), the
+  payment DTOs/exceptions (`TakePaymentRequest`,
+  `PaymentResponse`, `PaymentExceedsDueException` → 422,
+  `StudentOperationInProgressException` → 409,
+  `ReceiptSequenceExhaustedException` → 409) and the
+  `IStudentOperationLock` abstraction (Acquired / Busy /
+  StoreUnavailable).
+- Added the `AddPayments` migration (hand-written, same as M4:
+  `payments` + `receipt_counters` tables, unique index on the
+  receipt number) and updated the model snapshot; added the
+  serializable `TakePaymentAsync` repository method (live due
+  check, counter allocation and insert in one transaction;
+  `DbUpdateException` → 409) and `ListPaymentsAsync`; wired
+  totals (total paid, due) into the student list and details.
+- Added the Redis per-student lock (`RedisStudentOperationLock`:
+  SET NX PX 10000, token + Lua release, 2-second wait then Busy,
+  lazy connect with a 5-second retry delay so a down Redis costs
+  at most one 1-second attempt per window) and registered it in
+  DI; the service falls back to database-only serialization when
+  Redis is unreachable, so payments work with no Redis running.
+- Added `POST /students/{studentId}/payments` (201 with the
+  receipt number and the totals after the payment; 400 invalid
+  input / future `receivedAt`, 404 unknown student/branch, 422
+  above due with the numbers in the body, 409 in progress or
+  receipt sequence exhausted).
+- Added 56 tests: 24 payment domain, 19 payment service
+  (including the 10-way parallel-payment test — total never
+  exceeds due, receipts unique and gapless — plus lock Busy →
+  409, lock StoreUnavailable → payment still succeeds, and a
+  failed payment consuming no receipt number), 12 payment API
+  (WebApplicationFactory + SQLite in-memory, including 422 with
+  the due in the body and a past `receivedAt` round-trip), and 1
+  migration test (history count 3 → 4).
+- Built the "টাকা নাও" form on the details screen (Bangla UI):
+  amount + optional receivedAt, payment at the cashier's selected
+  branch, double-submit guard (button disabled while saving),
+  client-side amount/due/future-time checks with Bangla messages,
+  422/409 mapped to Bangla, success shows the receipt number and
+  the new due, the payment joins the list and the totals move
+  without another round trip, and the student list reloads. The
+  form is replaced by a "no due left" note when the due is zero.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- `Payment.Create` called `ReceiptNumber.IsValid(...)`, but
+  inside the `Payment` class that name resolves to the instance
+  property, not the static rules class — the build failed with
+  CS0120. Caught by the build; fixed by fully qualifying the
+  call. Recorded in DECISIONS.md as a naming trap.
+- The first `ListPaymentsAsync` ordered by `ReceivedAtUtc` in
+  the query, which SQLite cannot translate (ORDER BY on
+  DateTimeOffset) — the details endpoint returned 500 in the API
+  tests. Caught by the tests (3 failures, all on GET details);
+  fixed by ordering in memory after a plain read, the same
+  reason the M5 list orders by name, not enrolment time.
+- The first full-suite run after the M7 tests were added showed
+  the same 3 failures as before the fix: the throwaway runner
+  had not been rebuilt after the test assembly changed (the M5
+  lesson, repeated). Rebuilding the runner cleared them.
+- The smoke-test kill used the PID file pattern from M6; the
+  shell that started the API was the same shell that killed it,
+  which is safe here because the kill targets the recorded PID,
+  not a `pkill` pattern.
+
+## Verification status (Milestone 7, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **255 passed, 0 failed** — 199 from M1–M6
+  (regression) plus 56 new: 24 payment domain, 19 payment
+  service, 12 payment API, 1 migration. Verified by executing
+  the test methods directly in the throwaway console runner in
+  `/tmp/m6-test-runner` (rebuilt before the run, per the M5
+  lesson); `dotnet test` itself still fails in this sandbox
+  (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M6).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped).
+- ✅ Secret grep: clean (no values, no `.env` file; the only
+  "token" hits are the runtime-generated Redis lock token, a
+  Guid created per lock acquisition, and "password" hits are
+  comments saying no password is stored).
+- ⛔ No real PostgreSQL run yet: same as M2–M6 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring and the
+  Redis lock against a real Redis are unproven against real
+  servers, verified in M12 via `docker compose up`.
+- ⛔ True multi-instance concurrency (two app instances against
+  real PostgreSQL + Redis) is proven only by design + the
+  service-level parallel test here, not by a live two-instance
+  run — that run belongs to M12.
+- ✅ Pushed to GitHub (commit TBD, "Milestone 7: Take payment
+  (POST /students/{id}/payments, receipts, concurrency)").

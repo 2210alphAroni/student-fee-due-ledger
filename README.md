@@ -94,7 +94,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–8 of 11)
+## API (implemented: 1–9 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -106,7 +106,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 6 | `POST /students` | Enrol a student | ✅ M4 |
 | 7 | `GET /students` | List students with due | ✅ M5 |
 | 8 | `GET /students/{studentId}` | Full student account | ✅ M6 |
-| 9 | `POST /students/{studentId}/payments` | Take a payment | M7 |
+| 9 | `POST /students/{studentId}/payments` | Take a payment | ✅ M7 |
 | 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | M8 |
 | 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | M9 |
 
@@ -139,8 +139,19 @@ feature at a time (never the whole project at once).
   enrolment snapshot, totals, total paid and due, and the payments
   and reversals lists (empty until M7/M8). The details screen opens
   from a "হিসাব দেখুন" button on each list row.
-- **M7 — Take payment**: `POST /students/{id}/payments`, receipt-number
-  rules, overpayment 422, concurrency safety.
+- **M7 — Take payment** (done): `POST /students/{id}/payments` +
+  "টাকা নাও" form on the details screen. Receipt numbers are 10
+  digits (first two = branch code, last eight = per-branch sequence
+  with no gaps and no duplicates, allocated from a counter row in
+  the same transaction as the payment). Amount above due → 422
+  (with the remaining due in the body); unknown student/branch →
+  404; another operation for the same student in progress → 409.
+  Concurrent operations on the same student are serialized by a
+  Redis distributed lock, with the serializable database
+  transaction as the source of truth — so the payment still works
+  when Redis is down. `receivedAt` is optional (defaults to now),
+  never in the future (60 seconds of clock-skew tolerance), and
+  stored with timezone; all times are shown in Asia/Dhaka.
 - **M8 — Reversal**: `POST /payments/{id}/reversal`, second reversal 409.
 - **M9 — Daily collection report**:
   `GET /branches/{id}/collections?date=YYYY-MM-DD`.

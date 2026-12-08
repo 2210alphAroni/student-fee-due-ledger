@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using StudentFeeLedger.Application.Branches;
 using StudentFeeLedger.Application.Programs;
 using StudentFeeLedger.Application.Students;
+using StudentFeeLedger.Infrastructure.Locks;
 using StudentFeeLedger.Infrastructure.Persistence;
 using StudentFeeLedger.Infrastructure.Persistence.Repositories;
 
@@ -26,6 +27,14 @@ public static class DependencyInjection
         services.AddScoped<IBranchRepository, BranchRepository>();
         services.AddScoped<IProgramRepository, ProgramRepository>();
         services.AddScoped<IStudentRepository, StudentRepository>();
+
+        // Per-student operation lock (M7): Redis in production.
+        // The lock connects lazily and falls back to database-only
+        // serialization when Redis is unreachable, so the app
+        // starts and payments work even with no Redis running.
+        services.AddSingleton<IStudentOperationLock>(sp =>
+            new RedisStudentOperationLock(
+                sp.GetRequiredService<IConfiguration>().GetConnectionString("Redis") ?? "localhost:6379"));
 
         return services;
     }

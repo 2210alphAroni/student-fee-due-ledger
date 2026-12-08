@@ -30,7 +30,7 @@ public sealed class MigrationTests
         var historyCount = await db.Database
             .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .SingleAsync();
-        Assert.Equal(3, historyCount);
+        Assert.Equal(4, historyCount);
 
         // The table exists and is usable through the context.
         Assert.False(await db.Branches.AnyAsync());
@@ -52,7 +52,7 @@ public sealed class MigrationTests
         var historyCount = await db.Database
             .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .SingleAsync();
-        Assert.Equal(3, historyCount);
+        Assert.Equal(4, historyCount);
 
         // The tables exist and are usable through the context.
         Assert.False(await db.Programs.AnyAsync());
@@ -75,10 +75,33 @@ public sealed class MigrationTests
         var historyCount = await db.Database
             .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM \"__EFMigrationsHistory\"")
             .SingleAsync();
-        Assert.Equal(3, historyCount);
+        Assert.Equal(4, historyCount);
 
         // The tables exist and are usable through the context.
         Assert.False(await db.Students.AnyAsync());
         Assert.False(await db.StudentCourses.AnyAsync());
+    }
+
+    [Fact]
+    public async Task AddPaymentsMigration_Applies_AndCreatesPaymentsAndReceiptCountersTables()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+
+        var options = new DbContextOptionsBuilder<LedgerDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using var db = new LedgerDbContext(options);
+        await db.Database.MigrateAsync();
+
+        var historyCount = await db.Database
+            .SqlQueryRaw<int>("SELECT COUNT(*) AS \"Value\" FROM \"__EFMigrationsHistory\"")
+            .SingleAsync();
+        Assert.Equal(4, historyCount);
+
+        // The tables exist and are usable through the context.
+        Assert.False(await db.Payments.AnyAsync());
+        Assert.False(await db.ReceiptCounters.AnyAsync());
     }
 }

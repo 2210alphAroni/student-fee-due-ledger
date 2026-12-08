@@ -711,6 +711,8 @@ public sealed class StudentApiTests
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
             await db.Database.EnsureCreatedAsync();
+            await db.Payments.ExecuteDeleteAsync();
+            await db.ReceiptCounters.ExecuteDeleteAsync();
             await db.StudentCourses.ExecuteDeleteAsync();
             await db.Students.ExecuteDeleteAsync();
             await db.Courses.ExecuteDeleteAsync();

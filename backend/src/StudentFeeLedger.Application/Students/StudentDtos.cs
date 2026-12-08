@@ -1,3 +1,4 @@
+using StudentFeeLedger.Domain.Payments;
 using StudentFeeLedger.Domain.Students;
 
 namespace StudentFeeLedger.Application.Students;
@@ -27,9 +28,9 @@ public sealed record EnrolledCourseResponse(Guid CourseId, string CourseName, in
 /// <summary>
 /// One row of the student list (GET /students, M5): an enrolment
 /// with its program and branch names, total payable, total paid and
-/// due. <see cref="TotalPaid"/> is always 0 and <see cref="Due"/>
-/// always equals <see cref="TotalPayable"/> until payments arrive
-/// in M7.
+/// due. <see cref="TotalPaid"/> is the sum of the student's
+/// payments (all of them count until reversals arrive in M8) and
+/// <see cref="Due"/> is total payable minus total paid.
 /// </summary>
 public sealed record StudentListItemResponse(
     Guid Id,
@@ -60,8 +61,8 @@ public sealed record StudentListItemResponse(
             row.Student.TotalFee,
             row.Student.TotalDiscount,
             row.Student.TotalPayable,
-            TotalPaid: 0,
-            Due: row.Student.TotalPayable,
+            TotalPaid: row.TotalPaid,
+            Due: row.Student.TotalPayable - row.TotalPaid,
             row.Student.CreatedAtUtc);
 }
 
@@ -85,11 +86,10 @@ public sealed record StudentReversalResponse(Guid Id, Guid PaymentId, string Rec
 /// Response body for a full student account (GET
 /// /students/{studentId}, M6): the enrolment snapshot (course-wise
 /// fee, discount and payable), totals, total paid and due, and every
-/// payment and reversal for the student. <see cref="Payments"/> and
-/// <see cref="Reversals"/> are empty until payments (M7) and
-/// reversals (M8) exist; <see cref="TotalPaid"/> is always 0 and
-/// <see cref="Due"/> always equals <see cref="TotalPayable"/>
-/// until then.
+/// payment and reversal for the student. <see cref="TotalPaid"/> is
+/// the sum of the student's payments (all of them count until
+/// reversals arrive in M8) and <see cref="Due"/> is total payable
+/// minus total paid.
 /// </summary>
 public sealed record StudentDetailsResponse(
     Guid Id,
@@ -110,7 +110,11 @@ public sealed record StudentDetailsResponse(
     List<StudentReversalResponse> Reversals,
     DateTimeOffset CreatedAtUtc)
 {
-    public static StudentDetailsResponse From(Student student, string branchName, string programName) =>
+    public static StudentDetailsResponse From(
+        Student student,
+        string branchName,
+        string programName,
+        IReadOnlyList<Payment> payments) =>
         new(
             student.Id,
             student.Name,
@@ -123,13 +127,15 @@ public sealed record StudentDetailsResponse(
             student.TotalFee,
             student.TotalDiscount,
             student.TotalPayable,
-            TotalPaid: 0,
-            Due: student.TotalPayable,
+            TotalPaid: payments.Sum(p => p.Amount),
+            Due: student.TotalPayable - payments.Sum(p => p.Amount),
             student.Courses
                 .OrderBy(c => c.Position)
                 .Select(EnrolledCourseResponse.From)
                 .ToList(),
-            Payments: [],
+            payments
+                .Select(p => new StudentPaymentResponse(p.Id, p.ReceiptNumber, p.Amount, p.ReceivedAtUtc))
+                .ToList(),
             Reversals: [],
             student.CreatedAtUtc);
 }

@@ -162,6 +162,56 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("students", (string)null);
             });
 
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.Payment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Amount")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("BranchId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("ReceivedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ReceiptNumber")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("character varying(10)");
+
+                b.Property<Guid>("StudentId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BranchId", "ReceivedAtUtc");
+
+                b.HasIndex("ReceiptNumber")
+                    .IsUnique();
+
+                b.HasIndex("StudentId");
+
+                b.ToTable("payments", (string)null);
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.ReceiptCounter", b =>
+            {
+                b.Property<Guid>("BranchId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("LastSequence")
+                    .HasColumnType("integer");
+
+                b.HasKey("BranchId");
+
+                b.ToTable("receipt_counters", (string)null);
+            });
+
         modelBuilder.Entity("StudentFeeLedger.Domain.Students.StudentCourse", b =>
             {
                 b.Property<Guid>("Id")
@@ -195,6 +245,30 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("StudentId");
 
                 b.ToTable("student_courses", (string)null);
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.Payment", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Branches.Branch", null)
+                    .WithMany()
+                    .HasForeignKey("BranchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("StudentFeeLedger.Domain.Students.Student", null)
+                    .WithMany()
+                    .HasForeignKey("StudentId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.ReceiptCounter", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Branches.Branch", null)
+                    .WithMany()
+                    .HasForeignKey("BranchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("StudentFeeLedger.Domain.Programs.Course", b =>

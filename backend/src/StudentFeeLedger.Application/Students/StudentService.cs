@@ -16,10 +16,12 @@ namespace StudentFeeLedger.Application.Students;
 public sealed class StudentService
 {
     private readonly IStudentRepository _students;
+    private readonly IStudentOperationLock _lock;
 
-    public StudentService(IStudentRepository students)
+    public StudentService(IStudentRepository students, IStudentOperationLock studentLock)
     {
         _students = students;
+        _lock = studentLock;
     }
 
     public async Task<StudentResponse> EnrollStudentAsync(EnrollStudentRequest? request, CancellationToken cancellationToken = default)
@@ -58,8 +60,8 @@ public sealed class StudentService
     /// Matching itself (name, case-insensitive partial; mobile,
     /// partial with spaces and hyphens ignored) lives in the
     /// repository, where the query runs. Totals come from the
-    /// enrolment snapshot; nothing has been paid yet (M7), so due
-    /// equals total payable for every row.
+    /// enrolment snapshot; total paid is the sum of the student's
+    /// payments and due is total payable minus total paid.
     /// </summary>
     public async Task<IReadOnlyList<StudentListItemResponse>> ListStudentsAsync(string? search, CancellationToken cancellationToken = default)
     {
@@ -75,8 +77,9 @@ public sealed class StudentService
     /// Unknown id is a 404. The branch and program names come from
     /// the same repository lookups enrolment uses — the foreign keys
     /// are delete-restricted, so both always exist for an enrolment.
-    /// Payments and reversals are empty until M7/M8; total paid is
-    /// therefore 0 and due equals total payable for now.
+    /// Total paid is the sum of the student's payments (all of them
+    /// count until reversals arrive in M8) and due is total payable
+    /// minus total paid.
     /// </summary>
     public async Task<StudentDetailsResponse> GetStudentDetailsAsync(Guid studentId, CancellationToken cancellationToken = default)
     {
@@ -88,7 +91,112 @@ public sealed class StudentService
 
         var branch = await _students.GetBranchAsync(student.BranchId, cancellationToken);
         var program = await _students.GetProgramAsync(student.ProgramId, cancellationToken);
-        return StudentDetailsResponse.From(student, branch?.Name ?? string.Empty, program?.Name ?? string.Empty);
+        var payments = await _students.ListPaymentsAsync(studentId, cancellationToken);
+        return StudentDetailsResponse.From(student, branch?.Name ?? string.Empty, program?.Name ?? string.Empty, payments);
+    }
+
+    /// <summary>
+    /// Take a payment (POST /students/{studentId}/payments, M7).
+    /// The request shape is validated first (400). Then the
+    /// per-student lock is acquired so two operations on the same
+    /// student can never run at once, even across app instances:
+    /// a lock that stays held means another payment or reversal is
+    /// in progress (409); a lock store that cannot be reached means
+    /// the operation proceeds with database-only serialization —
+    /// the serializable transaction plus the unique receipt index
+    /// still guarantee the brief's rules (see DECISIONS.md M7), so
+    /// a payment is never refused just because the cache is down.
+    /// The due check, the receipt-number allocation and the insert
+    /// itself run atomically inside the repository transaction.
+    /// </summary>
+    public async Task<PaymentResponse> TakePaymentAsync(Guid studentId, TakePaymentRequest? request, CancellationToken cancellationToken = default)
+    {
+        var (amount, receivedAtUtc, branchId) = ValidatePaymentShape(request);
+
+        var acquisition = await _lock.AcquireAsync(studentId, cancellationToken);
+        try
+        {
+            if (acquisition.Outcome == LockAcquisitionOutcome.Busy)
+            {
+                throw new StudentOperationInProgressException(studentId);
+            }
+
+            // StoreUnavailable falls through: the database transaction
+            // is the correctness backstop (see the lock documentation).
+            var result = await _students.TakePaymentAsync(studentId, branchId, amount, receivedAtUtc, cancellationToken);
+            return PaymentResponse.From(result);
+        }
+        finally
+        {
+            if (acquisition.Releaser is not null)
+            {
+                await acquisition.Releaser.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Validates a take-payment request: amount present and greater
+    /// than zero, branch present, and a given receivedAt not in the
+    /// future. A receivedAt up to 60 seconds ahead is accepted:
+    /// the cashier's computer clock and the server clock can differ
+    /// by seconds, and a payment "now" must not be rejected for
+    /// that. Returns the cleaned values, defaulting receivedAt to
+    /// the current time when it is missing.
+    /// </summary>
+    private static (int Amount, DateTimeOffset ReceivedAtUtc, Guid BranchId) ValidatePaymentShape(TakePaymentRequest? request)
+    {
+        var errors = new Dictionary<string, string[]>();
+
+        if (request is null)
+        {
+            throw new ValidationException("payment", "Payment details are required.");
+        }
+
+        var amount = 0;
+        if (request.Amount is null)
+        {
+            errors["amount"] = ["Payment amount is required."];
+        }
+        else if (request.Amount.Value <= 0)
+        {
+            errors["amount"] = ["Payment amount must be greater than zero."];
+        }
+        else
+        {
+            amount = request.Amount.Value;
+        }
+
+        var branchId = Guid.Empty;
+        if (request.BranchId is null || request.BranchId.Value == Guid.Empty)
+        {
+            errors["branchId"] = ["Branch is required."];
+        }
+        else
+        {
+            branchId = request.BranchId.Value;
+        }
+
+        var receivedAtUtc = DateTimeOffset.UtcNow;
+        if (request.ReceivedAt is not null)
+        {
+            // 60 seconds of clock-skew tolerance (see the summary).
+            if (request.ReceivedAt.Value > DateTimeOffset.UtcNow.AddSeconds(60))
+            {
+                errors["receivedAt"] = ["Payment time cannot be in the future."];
+            }
+            else
+            {
+                receivedAtUtc = request.ReceivedAt.Value;
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new ValidationException(errors);
+        }
+
+        return (amount, receivedAtUtc, branchId);
     }
 
     /// <summary>
