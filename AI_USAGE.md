@@ -628,7 +628,8 @@ transactions). See `DECISIONS.md`.
   real PostgreSQL + Redis) is proven only by design + the
   service-level parallel test here, not by a live two-instance
   run — that run belongs to M12.
-- ✅ Pushed to GitHub (commit <M8-SHA>, "Milestone 8: Reversal
+- ✅ Pushed to GitHub (commit d85322f2, "Milestone 8: Reversal
   (POST /payments/{id}/reversal, one reversal per payment,
-  due restored)"); remote verified with `list_commits` and
-  `get_file_contents`.
+  due restored)"); remote verified with `list_commits` (head is
+  d85322f2, on top of M7's b4a7a30) and `get_file_contents` of
+  the new migration file (contains the `AddReversals` migration).
