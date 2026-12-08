@@ -804,6 +804,8 @@ transactions). See `DECISIONS.md`.
   differently), so M12 must exercise this endpoint against
   real PostgreSQL too.
 - ✅ Pushed to GitHub (commit
-  PLACEHOLDER_M10_SHA, "Milestone 10: Branch due report (GET
-  /branches/{id}/due, per-program totals)"); remote verified
-  with `list_commits` and `get_file_contents`.
+  4d7a3b3f9b99d808bb52adcd6f9570555cdbd389, "Milestone 10: Branch
+  due report (GET /branches/{id}/due, per-program totals)");
+  remote verified with `list_commits` (head is 4d7a3b3f, on top
+  of M9's e1b4a7c7) and `get_file_contents` (the new
+  `DueReportDtos.cs` exists on the remote).
