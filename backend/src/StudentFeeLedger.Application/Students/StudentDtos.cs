@@ -66,6 +66,75 @@ public sealed record StudentListItemResponse(
 }
 
 /// <summary>
+/// One payment inside a student details response (M6 shape, filled
+/// in by M7): the receipt number identifies the branch and is
+/// sequential per branch; <see cref="ReceivedAtUtc"/> is the moment
+/// the cashier took the money. A payment is never edited or deleted —
+/// a wrong one is reversed (M8).
+/// </summary>
+public sealed record StudentPaymentResponse(Guid Id, string ReceiptNumber, int Amount, DateTimeOffset ReceivedAtUtc);
+
+/// <summary>
+/// One reversal inside a student details response (M6 shape, filled
+/// in by M8): the reversal of one payment, with the reason the
+/// cashier gave. A payment is reversed at most once.
+/// </summary>
+public sealed record StudentReversalResponse(Guid Id, Guid PaymentId, string ReceiptNumber, int Amount, string Reason, DateTimeOffset ReversedAtUtc);
+
+/// <summary>
+/// Response body for a full student account (GET
+/// /students/{studentId}, M6): the enrolment snapshot (course-wise
+/// fee, discount and payable), totals, total paid and due, and every
+/// payment and reversal for the student. <see cref="Payments"/> and
+/// <see cref="Reversals"/> are empty until payments (M7) and
+/// reversals (M8) exist; <see cref="TotalPaid"/> is always 0 and
+/// <see cref="Due"/> always equals <see cref="TotalPayable"/>
+/// until then.
+/// </summary>
+public sealed record StudentDetailsResponse(
+    Guid Id,
+    string Name,
+    string Mobile,
+    Guid BranchId,
+    string BranchName,
+    Guid ProgramId,
+    string ProgramName,
+    decimal DiscountPercent,
+    int TotalFee,
+    int TotalDiscount,
+    int TotalPayable,
+    int TotalPaid,
+    int Due,
+    List<EnrolledCourseResponse> Courses,
+    List<StudentPaymentResponse> Payments,
+    List<StudentReversalResponse> Reversals,
+    DateTimeOffset CreatedAtUtc)
+{
+    public static StudentDetailsResponse From(Student student, string branchName, string programName) =>
+        new(
+            student.Id,
+            student.Name,
+            student.Mobile,
+            student.BranchId,
+            branchName,
+            student.ProgramId,
+            programName,
+            student.DiscountPercent,
+            student.TotalFee,
+            student.TotalDiscount,
+            student.TotalPayable,
+            TotalPaid: 0,
+            Due: student.TotalPayable,
+            student.Courses
+                .OrderBy(c => c.Position)
+                .Select(EnrolledCourseResponse.From)
+                .ToList(),
+            Payments: [],
+            Reversals: [],
+            student.CreatedAtUtc);
+}
+
+/// <summary>
 /// Response body for an enrolment (POST /students). <see
 /// cref="TotalPaid"/> is always 0 here and <see cref="Due"/> always
 /// equals <see cref="TotalPayable"/> — payments arrive in M7, so

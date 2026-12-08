@@ -69,6 +69,29 @@ public sealed class StudentService
     }
 
     /// <summary>
+    /// Full student account (GET /students/{studentId}, M6): the
+    /// enrolment snapshot (course-wise fee, discount, payable),
+    /// totals, total paid and due, and every payment and reversal.
+    /// Unknown id is a 404. The branch and program names come from
+    /// the same repository lookups enrolment uses — the foreign keys
+    /// are delete-restricted, so both always exist for an enrolment.
+    /// Payments and reversals are empty until M7/M8; total paid is
+    /// therefore 0 and due equals total payable for now.
+    /// </summary>
+    public async Task<StudentDetailsResponse> GetStudentDetailsAsync(Guid studentId, CancellationToken cancellationToken = default)
+    {
+        var student = await _students.GetByIdAsync(studentId, cancellationToken);
+        if (student is null)
+        {
+            throw new StudentNotFoundException(studentId);
+        }
+
+        var branch = await _students.GetBranchAsync(student.BranchId, cancellationToken);
+        var program = await _students.GetProgramAsync(student.ProgramId, cancellationToken);
+        return StudentDetailsResponse.From(student, branch?.Name ?? string.Empty, program?.Name ?? string.Empty);
+    }
+
+    /// <summary>
     /// Validates everything that does not need the database: name,
     /// mobile, ids present, discount range and scale, course ids
     /// present and not duplicated. Returns the cleaned values.

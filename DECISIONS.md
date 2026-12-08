@@ -378,3 +378,52 @@ API tests boot the real API through `WebApplicationFactory` and
 swap the Npgsql `DbContext` for SQLite in-memory. The final audit
 (M12) must still exercise the API once against real PostgreSQL via
 `docker compose up`.
+
+## M6 — Student details
+
+### Details read the snapshot, never the live courses
+
+`GET /students/{studentId}` returns the enrolment snapshot:
+course-wise fee, discount and payable from the `StudentCourse`
+rows, plus totals, total paid and due. The branch and program
+names come from the repository lookups enrolment already uses
+(`GetBranchAsync`, `GetProgramAsync`) — no new repository method
+and no migration. The names are fetched because the details
+screen shows them; the foreign keys are delete-restricted, so
+both always exist for an enrolment (a missing name falls back to
+an empty string, which is unreachable in practice).
+
+### Payments and reversals are empty lists, with their shape fixed now
+
+The response carries `payments` and `reversals` arrays, both
+empty until M7/M8. Their item shapes are defined now
+(`StudentPaymentResponse`: id, receipt number, amount,
+receivedAt; `StudentReversalResponse`: id, payment id, receipt
+number, amount, reason, reversedAt) so M7/M8 fill existing
+fields instead of changing the details contract — and so the
+details screen can already render the sections with honest empty
+states. Total paid is 0 and due equals total payable until
+payments arrive in M7.
+
+### Unknown student is a 404
+
+A `StudentNotFoundException` (Application) maps to 404 with a
+plain message, the same pattern as unknown branch/program in
+enrolment. No validation applies to a bare id lookup.
+
+### The details screen opens from the list
+
+Each list row has a "হিসাব দেখুন" button that loads the details
+below the list. The details section shows the course table with
+totals, total paid and due, and the payments and reversals
+sections (empty states for now, ready for M7/M8). A "হিসাব বন্ধ
+করুন" button closes it. Dates in the payment/reversal tables
+are shown in Asia/Dhaka, per the brief's display rule.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M5: no PostgreSQL server exists in this sandbox, so
+the API tests boot the real API through `WebApplicationFactory`
+and swap the Npgsql `DbContext` for SQLite in-memory. The final
+audit (M12) must still exercise the API once against real
+PostgreSQL via `docker compose up`.

@@ -344,3 +344,72 @@ transactions). See `DECISIONS.md`.
   remote verified with `list_commits` (head is b454643, on top of
   M4's 8992d93) and `get_file_contents` of the fixed repository
   file on the remote.
+
+## What AI (Muse) did in Milestone 6
+
+- Added the student details query: `StudentNotFoundException`,
+  the `StudentDetailsResponse` DTO (snapshot breakdown, totals,
+  total paid/due, payments and reversals lists — empty until
+  M7/M8), the `GetStudentDetailsAsync` service method reusing the
+  existing repository lookups, and the `GET /students/{id}`
+  endpoint (404 for an unknown id).
+- Added 2 service tests and 3 API tests (WebApplicationFactory +
+  SQLite in-memory), including a test that the details still show
+  the snapshot fees after a live course-fee change.
+- Built the Student details screen (Bangla UI): a "হিসাব দেখুন"
+  button on each list row opens the details below the list —
+  course-wise fee/discount/payable table, totals, total paid and
+  due, payments and reversals sections with honest empty states,
+  and a close button. Payment/reversal dates render in
+  Asia/Dhaka.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The recreated throwaway test runner checked `Fact` before
+  `Theory` — but `TheoryAttribute` derives from `FactAttribute`,
+  so `GetCustomAttribute<FactAttribute>()` also matches a
+  `[Theory]` method. Every theory ran once with no arguments: 27
+  `TargetParameterCountException` failures, and the total came out
+  as 144 instead of 199. Caught by reading the failure labels
+  (no argument list) and counting the total; fixed by checking
+  `Theory` first. The same edit fixed a second runner bug:
+  `[InlineData(null)]` passes null as the `params` array itself,
+  so `GetData` yields a null row — now treated as one null
+  argument, matching xUnit. Recorded here so M7+ checks theory
+  before fact in any throwaway runner.
+- The API smoke-test command killed its own shell: `pkill -f
+  "StudentFeeLedger.Api"` matched the shell's own command line
+  (it contained the project path). The `/health` check itself had
+  already returned 200 before that. Caught by the exit signal;
+  verified afterwards that the port was closed and the API had
+  shut down cleanly. Recorded here so M7+ uses a pattern that
+  cannot match the invoking shell (e.g. `pkill -f
+  "StudentFeeLedger.Api.dll"` from a fresh shell).
+
+## Verification status (Milestone 6, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **199 passed, 0 failed** — 194 from M1–M5
+  (regression) plus 5 new: 2 Student service and 3 Student API
+  (WebApplicationFactory, real endpoint end to end: details
+  breakdown and totals, 404, snapshot fees after a live fee
+  change). Verified by executing the test methods directly in a
+  throwaway console runner in `/tmp/m6-test-runner` (not part of
+  the repo); `dotnet test` itself still fails in this sandbox
+  (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M5).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped; port 8080
+  confirmed closed afterwards).
+- ✅ Secret grep: clean (no values, no `.env` file, only
+  `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2–M5 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring unproven
+  against a real server, verified in M12 via `docker compose up`.
+- ⏳ Push pending at the time of writing (see the commit history);
+  remote to be verified with `list_commits` after the push.

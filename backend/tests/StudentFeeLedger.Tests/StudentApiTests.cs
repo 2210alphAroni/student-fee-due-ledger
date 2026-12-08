@@ -593,6 +593,86 @@ public sealed class StudentApiTests
         Assert.Equal(2, list.GetArrayLength());
     }
 
+    [Fact]
+    public async Task GetStudentDetails_Returns200_WithSnapshotBreakdownTotalsAndNames()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        var enrolled = await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        var studentId = enrolled.GetProperty("id").GetGuid();
+
+        var response = await client.GetAsync($"/students/{studentId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(studentId, body.GetProperty("id").GetGuid());
+        Assert.Equal("Rahim Uddin", body.GetProperty("name").GetString());
+        Assert.Equal("01712345678", body.GetProperty("mobile").GetString());
+        Assert.Equal(seed.BranchId, body.GetProperty("branchId").GetGuid());
+        Assert.Equal("Dhanmondi", body.GetProperty("branchName").GetString());
+        Assert.Equal(seed.ProgramId, body.GetProperty("programId").GetGuid());
+        Assert.Equal("Web Development — Spring 2027", body.GetProperty("programName").GetString());
+        Assert.Equal(15m, body.GetProperty("discountPercent").GetDecimal());
+        Assert.Equal(35000, body.GetProperty("totalFee").GetInt32());
+        Assert.Equal(5250, body.GetProperty("totalDiscount").GetInt32());
+        Assert.Equal(29750, body.GetProperty("totalPayable").GetInt32());
+        Assert.Equal(0, body.GetProperty("totalPaid").GetInt32());
+        Assert.Equal(29750, body.GetProperty("due").GetInt32());
+        var courses = body.GetProperty("courses");
+        Assert.Equal(2, courses.GetArrayLength());
+        Assert.Equal("Frontend", courses[0].GetProperty("courseName").GetString());
+        Assert.Equal(15000, courses[0].GetProperty("fee").GetInt32());
+        Assert.Equal(2250, courses[0].GetProperty("discount").GetInt32());
+        Assert.Equal(12750, courses[0].GetProperty("payable").GetInt32());
+        Assert.Equal("Backend", courses[1].GetProperty("courseName").GetString());
+        Assert.Equal(20000, courses[1].GetProperty("fee").GetInt32());
+        Assert.Equal(3000, courses[1].GetProperty("discount").GetInt32());
+        Assert.Equal(17000, courses[1].GetProperty("payable").GetInt32());
+        // No payments or reversals exist yet (M7/M8).
+        Assert.Equal(0, body.GetProperty("payments").GetArrayLength());
+        Assert.Equal(0, body.GetProperty("reversals").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task GetStudentDetails_UnknownId_Returns404()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+
+        var response = await client.GetAsync($"/students/{Guid.NewGuid()}");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetStudentDetails_AfterFeeChange_ShowsSnapshotFees()
+    {
+        await using var factory = new StudentApiFactory();
+        using var client = factory.CreateClient();
+        await factory.ResetAsync();
+        var seed = await SeedBranchAndProgramAsync(client);
+        var enrolled = await EnrollAsync(client, seed, "Rahim Uddin", "01712345678", 15m);
+        var studentId = enrolled.GetProperty("id").GetGuid();
+
+        // The admin changes the live course fee afterwards.
+        var patch = await client.PatchAsJsonAsync($"/courses/{seed.CourseIds[0]}", new { fee = 99999 });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        var response = await client.GetAsync($"/students/{studentId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        // The details read the enrolment snapshot, not the live course.
+        Assert.Equal(35000, body.GetProperty("totalFee").GetInt32());
+        Assert.Equal(29750, body.GetProperty("totalPayable").GetInt32());
+        var courses = body.GetProperty("courses");
+        Assert.Equal(15000, courses[0].GetProperty("fee").GetInt32());
+        Assert.Equal(12750, courses[0].GetProperty("payable").GetInt32());
+    }
+
     /// <summary>
     /// Boots the real API but swaps the PostgreSQL DbContext for a
     /// SQLite in-memory one, so the endpoints run end to end without a

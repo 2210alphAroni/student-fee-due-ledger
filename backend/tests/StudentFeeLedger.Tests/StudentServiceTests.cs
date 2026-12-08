@@ -428,6 +428,56 @@ public sealed class StudentServiceTests
         Assert.Equal("rahim", repo.LastSearch);
     }
 
+    [Fact]
+    public async Task GetStudentDetails_ReturnsSnapshotBreakdownTotalsAndNames()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo);
+        var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
+        var created = await service.EnrollStudentAsync(ValidRequest(
+            repo.BranchId,
+            program!.Id,
+            program.Courses.Select(c => c.Id).ToList()));
+
+        var details = await service.GetStudentDetailsAsync(created.Id);
+
+        Assert.Equal(created.Id, details.Id);
+        Assert.Equal("Rahim Uddin", details.Name);
+        Assert.Equal("01712345678", details.Mobile);
+        Assert.Equal(repo.BranchId, details.BranchId);
+        Assert.Equal("Dhanmondi", details.BranchName);
+        Assert.Equal(program.Id, details.ProgramId);
+        Assert.Equal("Web Development — Spring 2027", details.ProgramName);
+        Assert.Equal(15m, details.DiscountPercent);
+        Assert.Equal(35000, details.TotalFee);
+        Assert.Equal(5250, details.TotalDiscount);
+        Assert.Equal(29750, details.TotalPayable);
+        Assert.Equal(0, details.TotalPaid);
+        Assert.Equal(29750, details.Due);
+        Assert.Equal(2, details.Courses.Count);
+        Assert.Equal("Frontend", details.Courses[0].CourseName);
+        Assert.Equal(15000, details.Courses[0].Fee);
+        Assert.Equal(2250, details.Courses[0].Discount);
+        Assert.Equal(12750, details.Courses[0].Payable);
+        Assert.Equal("Backend", details.Courses[1].CourseName);
+        Assert.Equal(20000, details.Courses[1].Fee);
+        Assert.Equal(3000, details.Courses[1].Discount);
+        Assert.Equal(17000, details.Courses[1].Payable);
+        // No payments or reversals exist yet (M7/M8).
+        Assert.Empty(details.Payments);
+        Assert.Empty(details.Reversals);
+    }
+
+    [Fact]
+    public async Task GetStudentDetails_ThrowsStudentNotFoundException_WhenUnknownId()
+    {
+        var service = new StudentService(SeededRepository());
+
+        var ex = await Assert.ThrowsAsync<StudentNotFoundException>(() =>
+            service.GetStudentDetailsAsync(Guid.NewGuid()));
+        Assert.Contains("No student exists", ex.Message);
+    }
+
     /// <summary>
     /// In-memory stand-in for the EF Core repository. The domain
     /// types are fully qualified here because the bare name

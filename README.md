@@ -79,7 +79,8 @@ M2 adds API tests (WebApplicationFactory + SQLite in-memory) and a
 migration test. M3 adds program domain, service and API tests (59 new
 tests, 92 in total). M4 adds enrolment domain, service and API tests
 (81 new tests, 173 in total). M5 adds student-list service and API
-tests (21 new tests, 194 in total). No PostgreSQL server is needed to run the tests:
+tests (21 new tests, 194 in total). M6 adds student-details service
+and API tests (5 new tests, 199 in total). No PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
 is provider-agnostic (no raw SQL), so the same code runs against
@@ -93,7 +94,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–7 of 11)
+## API (implemented: 1–8 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -104,7 +105,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 5 | `PATCH /courses/{courseId}` | Change a course fee | ✅ M3 |
 | 6 | `POST /students` | Enrol a student | ✅ M4 |
 | 7 | `GET /students` | List students with due | ✅ M5 |
-| 8 | `GET /students/{studentId}` | Full student account | M6 |
+| 8 | `GET /students/{studentId}` | Full student account | ✅ M6 |
 | 9 | `POST /students/{studentId}/payments` | Take a payment | M7 |
 | 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | M8 |
 | 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | M9 |
@@ -133,7 +134,11 @@ feature at a time (never the whole project at once).
   (partial, spaces and hyphens ignored). The list shows program
   and branch names, total payable, total paid and due, ordered by
   name.
-- **M6 — Student details**: `GET /students/{id}` + details screen.
+- **M6 — Student details** (done): `GET /students/{id}` +
+  details screen. Course-wise fee/discount/payable from the
+  enrolment snapshot, totals, total paid and due, and the payments
+  and reversals lists (empty until M7/M8). The details screen opens
+  from a "হিসাব দেখুন" button on each list row.
 - **M7 — Take payment**: `POST /students/{id}/payments`, receipt-number
   rules, overpayment 422, concurrency safety.
 - **M8 — Reversal**: `POST /payments/{id}/reversal`, second reversal 409.

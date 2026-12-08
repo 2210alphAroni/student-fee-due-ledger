@@ -4,14 +4,14 @@ using StudentFeeLedger.Application.Students;
 namespace StudentFeeLedger.Api.Endpoints;
 
 /// <summary>
-/// Enrolment and student-list endpoints (assignment API #6 and #7).
-/// Error mapping is explicit and predictable: invalid input → 400,
-/// unknown branch or program → 404, a course that is not part of the
-/// chosen program → 400. The list takes an optional
-/// <c>?search=</c> query parameter (name or mobile, partial,
-/// case-insensitive); a missing or blank search lists everyone.
-/// Anything unexpected is left to the framework's default 500
-/// handling.
+/// Enrolment, student-list and student-details endpoints (assignment
+/// API #6, #7 and #8). Error mapping is explicit and predictable:
+/// invalid input → 400, unknown branch, program or student → 404, a
+/// course that is not part of the chosen program → 400. The list
+/// takes an optional <c>?search=</c> query parameter (name or
+/// mobile, partial, case-insensitive); a missing or blank search
+/// lists everyone. Anything unexpected is left to the framework's
+/// default 500 handling.
 /// </summary>
 public static class StudentEndpoints
 {
@@ -23,6 +23,19 @@ public static class StudentEndpoints
         {
             var list = await service.ListStudentsAsync(search, ct);
             return Results.Ok(list);
+        });
+
+        students.MapGet("/{id:guid}", async (Guid id, StudentService service, CancellationToken ct) =>
+        {
+            try
+            {
+                var details = await service.GetStudentDetailsAsync(id, ct);
+                return Results.Ok(details);
+            }
+            catch (StudentNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
         });
 
         students.MapPost("", async (EnrollStudentRequest? request, StudentService service, CancellationToken ct) =>

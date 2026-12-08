@@ -79,6 +79,49 @@ type StudentListItem = {
   createdAtUtc: string
 }
 
+// One payment inside a student details response (M6 shape, filled
+// in by M7): receipt number, amount, when the cashier took it.
+type StudentPayment = {
+  id: string
+  receiptNumber: string
+  amount: number
+  receivedAtUtc: string
+}
+
+// One reversal inside a student details response (M6 shape, filled
+// in by M8): which payment was reversed, how much, why, when.
+type StudentReversal = {
+  id: string
+  paymentId: string
+  receiptNumber: string
+  amount: number
+  reason: string
+  reversedAtUtc: string
+}
+
+// Full student account (GET /students/{id}, M6): the enrolment
+// snapshot with course-wise fee/discount/payable, totals, total
+// paid and due, and every payment and reversal (empty until M7/M8).
+type StudentDetails = {
+  id: string
+  name: string
+  mobile: string
+  branchId: string
+  branchName: string
+  programId: string
+  programName: string
+  discountPercent: number
+  totalFee: number
+  totalDiscount: number
+  totalPayable: number
+  totalPaid: number
+  due: number
+  courses: EnrolledCourse[]
+  payments: StudentPayment[]
+  reversals: StudentReversal[]
+  createdAtUtc: string
+}
+
 type ApiError = {
   error?: string
   errors?: Record<string, string[]>
@@ -137,6 +180,37 @@ function App() {
   const [studentsLoading, setStudentsLoading] = useState(true)
   const [studentsError, setStudentsError] = useState<string | null>(null)
   const [searchText, setSearchText] = useState('')
+
+  // Student details (M6): loaded when a row's "হিসাব দেখুন" button
+  // is clicked. Payments and reversals are empty until M7/M8.
+  const [detailsId, setDetailsId] = useState<string | null>(null)
+  const [details, setDetails] = useState<StudentDetails | null>(null)
+  const [detailsLoading, setDetailsLoading] = useState(false)
+  const [detailsError, setDetailsError] = useState<string | null>(null)
+
+  const loadDetails = useCallback(
+    async (studentId: string) => {
+      if (!apiUrl) {
+        setDetailsError('Backend-এর ঠিকানা (VITE_API_URL) দেওয়া হয়নি।')
+        return
+      }
+      setDetailsId(studentId)
+      setDetails(null)
+      setDetailsLoading(true)
+      setDetailsError(null)
+      try {
+        const res = await fetch(`${apiUrl}/students/${studentId}`)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = (await res.json()) as StudentDetails
+        setDetails(data)
+      } catch {
+        setDetailsError('স্টুডেন্টের হিসাব আনতে পারিনি। সার্ভার চলছে কি না দেখুন।')
+      } finally {
+        setDetailsLoading(false)
+      }
+    },
+    [apiUrl],
+  )
 
   const loadStudents = useCallback(
     async (search: string) => {
@@ -845,6 +919,7 @@ function App() {
                 <th>মোট দিতে হবে</th>
                 <th>মোট জমা</th>
                 <th>বাকি</th>
+                <th>হিসাব</th>
               </tr>
             </thead>
             <tbody>
@@ -857,6 +932,16 @@ function App() {
                   <td>{s.totalPayable} টাকা</td>
                   <td>{s.totalPaid} টাকা</td>
                   <td>{s.due} টাকা</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => void loadDetails(s.id)}
+                      disabled={detailsLoading && detailsId === s.id}
+                    >
+                      {detailsLoading && detailsId === s.id ? 'আনা হচ্ছে…' : 'হিসাব দেখুন'}
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -864,9 +949,131 @@ function App() {
         )}
       </section>
 
+      {(detailsId !== null || detailsLoading || detailsError !== null) && (
+        <section className="setup" aria-label="স্টুডেন্টের হিসাব">
+          <h2>স্টুডেন্টের হিসাব</h2>
+
+          {detailsLoading && <p>হিসাব আনা হচ্ছে…</p>}
+          {detailsError && (
+            <p className="error" role="alert">
+              {detailsError}{' '}
+              <button
+                type="button"
+                onClick={() => detailsId !== null && void loadDetails(detailsId)}
+              >
+                আবার চেষ্টা করুন
+              </button>
+            </p>
+          )}
+          {details && (
+            <>
+              <p>
+                <strong>{details.name}</strong> · মোবাইল: {details.mobile} ·{' '}
+                {details.programName} · {details.branchName} · ডিসকাউন্ট:{' '}
+                {details.discountPercent}%
+              </p>
+              <table className="fee-table">
+                <thead>
+                  <tr>
+                    <th>কোর্স</th>
+                    <th>ফি</th>
+                    <th>ডিসকাউন্ট</th>
+                    <th>দিতে হবে</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {details.courses.map((c) => (
+                    <tr key={c.courseId}>
+                      <td>{c.courseName}</td>
+                      <td>{c.fee} টাকা</td>
+                      <td>{c.discount} টাকা</td>
+                      <td>{c.payable} টাকা</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td>মোট</td>
+                    <td>{details.totalFee} টাকা</td>
+                    <td>{details.totalDiscount} টাকা</td>
+                    <td>{details.totalPayable} টাকা</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <p>
+                মোট জমা: <strong>{details.totalPaid} টাকা</strong> · মোট বাকি:{' '}
+                <strong>{details.due} টাকা</strong>
+              </p>
+
+              <h3>পেমেন্ট</h3>
+              {details.payments.length === 0 ? (
+                <p className="note">এখনো কোনো পেমেন্ট হয়নি।</p>
+              ) : (
+                <table className="fee-table">
+                  <thead>
+                    <tr>
+                      <th>রসিদ নম্বর</th>
+                      <th>টাকা</th>
+                      <th>নেওয়ার সময়</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {details.payments.map((p) => (
+                      <tr key={p.id}>
+                        <td>{p.receiptNumber}</td>
+                        <td>{p.amount} টাকা</td>
+                        <td>{new Date(p.receivedAtUtc).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <h3>Reverse</h3>
+              {details.reversals.length === 0 ? (
+                <p className="note">এখনো কোনো পেমেন্ট reverse হয়নি।</p>
+              ) : (
+                <table className="fee-table">
+                  <thead>
+                    <tr>
+                      <th>রসিদ নম্বর</th>
+                      <th>টাকা</th>
+                      <th>কারণ</th>
+                      <th>সময়</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {details.reversals.map((r) => (
+                      <tr key={r.id}>
+                        <td>{r.receiptNumber}</td>
+                        <td>{r.amount} টাকা</td>
+                        <td>{r.reason}</td>
+                        <td>{new Date(r.reversedAtUtc).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' })}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setDetailsId(null)
+                  setDetails(null)
+                  setDetailsError(null)
+                }}
+              >
+                হিসাব বন্ধ করুন
+              </button>
+            </>
+          )}
+        </section>
+      )}
+
       <p className="note">
-        Milestone 5 — student list and search. More screens arrive
-        in the next milestones.
+        Milestone 6 — student details. The Take payment form arrives
+        with the next milestone.
       </p>
     </main>
   )
