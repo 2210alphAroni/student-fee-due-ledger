@@ -1,0 +1,46 @@
+{
+  "Workers": 10,
+  "Database": "SQLite file (WAL, busy_timeout 30s), WebApplicationFactory in-process",
+  "Transport": "TestServer (in-process, no real network)",
+  "Enrolments": {
+    "Name": "Concurrent enrolments",
+    "Requests": 50,
+    "Failures": 0,
+    "WallSeconds": 1.013533,
+    "RequestsPerSecond": 49.33238483601422,
+    "MeanMs": 104.496296,
+    "MinMs": 9.484,
+    "MaxMs": 778.0641,
+    "P50Ms": 17.787,
+    "P95Ms": 516.3723,
+    "P99Ms": 778.0641
+  },
+  "Payments": {
+    "Name": "Concurrent payments, one student",
+    "Requests": 20,
+    "Failures": 0,
+    "WallSeconds": 3.6716815,
+    "RequestsPerSecond": 5.447095560984796,
+    "MeanMs": 1189.1045500000002,
+    "MinMs": 11.5401,
+    "MaxMs": 3666.2714,
+    "P50Ms": 69.1094,
+    "P95Ms": 3516.099,
+    "P99Ms": 3666.2714
+  },
+  "Reads": {
+    "Name": "Mixed reads",
+    "Requests": 200,
+    "Failures": 0,
+    "WallSeconds": 0.5607731,
+    "RequestsPerSecond": 356.65048840609506,
+    "MeanMs": 27.520222500000003,
+    "MinMs": 2.094,
+    "MaxMs": 125.4978,
+    "P50Ms": 13.4908,
+    "P95Ms": 75.7132,
+    "P99Ms": 123.7917
+  },
+  "ChecksPassed": true,
+  "Failures": []
+}

@@ -841,3 +841,101 @@ audit (M12) must still exercise the API once against real
 PostgreSQL via `docker compose up` — including this endpoint,
 because the in-memory grouping is a second place where the
 test double and PostgreSQL take different paths.
+
+## M11 — Load test (bonus, brief §1.6)
+
+### A deterministic driver, not k6
+
+No k6 binary and no Docker exist in this sandbox, so the load
+test is a small deterministic .NET console driver under
+`load-test/` (`StudentFeeLedger.LoadTest`, `run.sh`), not a k6
+script. It boots the real API in-process through
+`WebApplicationFactory` — the same pattern as the API tests —
+and hammers it with real HTTP requests from `HttpClient`.
+The driver takes its counts as arguments
+(`--workers`, `--enrolments`, `--payments`, `--reads`) with
+fixed defaults (10 / 50 / 20 / 200), uses no randomness, and
+exits 0 only when every correctness check passes. A k6 script
+would be the better tool on a machine that has k6; the
+deterministic driver is the honest substitute here, and it
+exercises exactly the code paths the brief cares about
+(concurrent enrolments, concurrent payments on one student,
+mixed reads).
+
+### File-based SQLite, not :memory:, because writers must be concurrent
+
+The API tests use a single shared `:memory:` SQLite connection,
+which is fine for sequential requests but is not thread-safe
+for concurrent commands. The load test therefore uses a
+**file-based** SQLite database (fresh temp file per run, deleted
+at start) with `Cache=Shared`, so each request's `DbContext`
+gets its own connection. Two settings make concurrent writers
+work instead of failing immediately:
+
+- **WAL mode** (`PRAGMA journal_mode=WAL`), set once at
+  startup, so readers do not block the writer.
+- **Busy timeout** (`PRAGMA busy_timeout = 30000`), applied to
+  every connection through a `DbConnectionInterceptor`, so a
+  writer waits up to 30 seconds for the database lock instead
+  of failing at once with SQLITE_BUSY.
+
+The driver sets its working directory to its own output
+directory before creating the factory, because
+`WebApplicationFactory` finds the Api project from the
+`MvcTestingAppManifest.json` the SDK generates there. EF Core's
+per-statement Information logging is silenced to Warning for
+the run (environment variables in `run.sh`), so the report is
+readable — the logging change is local to the run, not a
+product change.
+
+### The scenarios and what they prove
+
+- **Concurrent enrolments** (50 students, 10 workers): every
+  enrolment must return 201 with totalPayable 10000.
+- **Concurrent payments on one student** (20 × 1000 taka
+  against a due of 10000, 10 workers): exactly 10 must succeed
+  and 10 must be rejected with 422; the 10 receipts must be
+  exactly the branch sequence 0100000001–0100000010 — no gaps,
+  no duplicates; the final account must be totalPaid 10000,
+  due 0. This is the brief's hardest rule under load, and the
+  load test is its end-to-end proof on top of M7's
+  service-level parallel test.
+- **Mixed reads** (200 requests across `GET /students`, the
+  daily collection report and the branch due report, 10
+  workers): all must return 200.
+
+Latency is measured per request with `Stopwatch`; the report
+gives count, wall time, throughput and mean/min/p50/p95/p99/
+max. Results are written to `load-test/results.json` and
+recorded in the README — only numbers actually measured in
+the run are reported, never invented ones.
+
+### How to read the numbers (honest limits)
+
+- The numbers are measured against the **SQLite test double,
+  in-process** (TestServer transport, no real network), with no
+  PostgreSQL and no Redis. They are not production numbers:
+  re-run the driver against `docker compose up` for those
+  (M12). The Redis lock falls back to database-only
+  serialization here, exactly as in the API tests.
+- Payments on the **same** student are serialized by design
+  (M7), so the same-student throughput is the worst case, not
+  the system's general payment throughput — the p50 is one
+  uncontended payment, the tail is queueing behind the lock.
+  Enrolments and reads show the same shape (fast p50, long
+  tail) because SQLite has a single writer.
+- Numbers move between runs on a shared VM (an earlier run
+  gave enrolments 77.7 req/s and reads 254.9 req/s against
+  49.3 and 356.7 in the recorded run). Treat them as an order
+  of magnitude, not a benchmark.
+
+### The driver is a tool, not product code
+
+`load-test/` is not part of the backend solution and adds no
+xUnit tests (the test count stays 321): it is a throwaway
+driver kept in the repo so the measurement is reproducible.
+It adds no dependency to the product — the
+`Microsoft.AspNetCore.Mvc.Testing` and
+`Microsoft.EntityFrameworkCore.Sqlite` packages are
+test-only references of the driver project, and the product
+itself still has zero AI dependency.

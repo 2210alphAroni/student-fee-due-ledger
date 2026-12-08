@@ -809,3 +809,103 @@ transactions). See `DECISIONS.md`.
   remote verified with `list_commits` (head is 4d7a3b3f, on top
   of M9's e1b4a7c7) and `get_file_contents` (the new
   `DueReportDtos.cs` exists on the remote).
+
+## What AI (Muse) did in Milestone 11
+
+- Built the deterministic load-test driver (bonus, brief §1.6)
+  under `load-test/`: a .NET console app
+  (`StudentFeeLedger.LoadTest`, run with `./load-test/run.sh`)
+  that boots the real API in-process through
+  `WebApplicationFactory` — the same pattern as the API tests —
+  against a file-based SQLite database (fresh temp file per
+  run, WAL mode, 30-second busy timeout via a
+  `DbConnectionInterceptor`), seeds one branch and one program
+  (two courses, 6000 + 4000 = 10000 taka), and runs three
+  scenarios with concurrent HTTP requests: 50 concurrent
+  enrolments, 20 concurrent payments of 1000 taka on one
+  student with due 10000, and 200 mixed reads
+  (`GET /students`, daily collection report, branch due
+  report), 10 workers by default. Counts are arguments
+  (`--workers`, `--enrolments`, `--payments`, `--reads`); no
+  randomness anywhere. The driver measures per-request latency
+  (mean/min/p50/p95/p99/max, throughput), checks the
+  correctness rules under load — exactly 10 payments succeed
+  and 10 are rejected with 422, receipts exactly
+  0100000001–0100000010 with no gaps or duplicates, final
+  account totalPaid 10000 and due 0 — writes the full numbers
+  to `load-test/results.json`, and exits 0 only when every
+  check passes.
+- Recorded the real measured results in `README.md` (load-test
+  section) with the exact setup: Linux VM, Ubuntu 24.04.5 LTS,
+  4 vCPU, ~8 GB RAM, .NET 8.0.428, 10 workers, SQLite file
+  (WAL, busy_timeout 30s), in-process TestServer transport, no
+  PostgreSQL/Redis. No number was invented — every figure in
+  the README comes from the recorded run.
+- Updated `README.md` (layout, milestone list, load-test
+  section) and `DECISIONS.md` (M11 design section: why a
+  driver instead of k6, why file-based SQLite, the scenarios,
+  how to read the numbers and their honest limits).
+- M11 adds no xUnit tests: the driver is a separate tool, not
+  part of the test suite, so the test count stays 321.
+
+## Where AI was wrong, and how it was caught
+
+- Top-level statements in the driver generated a `Program`
+  class that conflicts with the Api's entry point (also a
+  global `Program`) — the build warned CS0436 and
+  `WebApplicationFactory<Program>` would have resolved to the
+  driver's own class. Caught by the build warning; fixed by
+  converting the driver to an explicit `Main` in
+  `LoadTestProgram`.
+- `ScenarioStats.Failures` was marked `required` but the
+  `From()` factory never set it — build error CS9035. Fixed
+  by giving it a default of 0.
+- The first attempt to silence EF Core's per-statement
+  Information logging (`ConfigureLogging` in the factory)
+  did not take effect against the app's appsettings logging
+  config, and the report was drowned in SQL text. Fixed by
+  setting the logging levels through environment variables in
+  `run.sh` — which itself failed twice first: `export` with
+  dots in the name is not a valid bash identifier, so the
+  variables are passed with `env` on the command line instead.
+- The measured numbers move between runs on a shared VM (an
+  earlier run gave enrolments 77.7 req/s and reads 254.9
+  req/s, the recorded run 49.3 and 356.7). Not a bug — recorded
+  honestly in the README as run-to-run variance, with the
+  final run's numbers as the reported ones.
+
+## Verification status (Milestone 11, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Load-test driver build: 0 errors, 0 warnings.
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **321 passed, 0 failed** — M11 adds no tests, so the
+  count is unchanged from M10. Verified by executing the test
+  methods directly in a throwaway console runner in
+  `/tmp/m9-test-runner` (rebuilt before the run, per the M5
+  lesson); `dotnet test` itself still fails in this sandbox
+  (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M10).
+- ✅ Load test: **PASSED** — `./load-test/run.sh` exit 0.
+  Enrolments 50/50 (49.3 req/s, p50 17.8 ms, p95 516.4 ms);
+  payments 10 succeeded + 10 rejected with 422, receipts
+  exactly 0100000001–0100000010, final totalPaid 10000, due 0
+  (5.4 req/s, p50 69.1 ms, p95 3516.1 ms — same-student
+  payments serialize by design, M7); reads 200/200
+  (356.7 req/s, p50 13.5 ms, p95 75.7 ms). Full numbers in
+  `load-test/results.json` and the README.
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped; port 8080
+  confirmed closed afterwards).
+- ✅ Secret grep: clean (no values, no `.env` file, only the
+  commented-out `<redacted>` placeholder example in
+  `appsettings.json` and `.env.example` files with dev
+  placeholders).
+- ⛔ No real PostgreSQL/Redis run yet: same as M2–M10 — the
+  load test also ran against the SQLite test double, so its
+  numbers are test-double numbers, not production numbers.
+  M12 must re-run the driver against `docker compose up`
+  (real PostgreSQL + Redis) and record those numbers too.

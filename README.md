@@ -41,6 +41,7 @@ backend/
     StudentFeeLedger.Tests/         # xUnit tests
   Dockerfile
 frontend/                            # React 18 + TypeScript (Vite)
+load-test/                           # M11: deterministic load-test driver + results
 docker-compose.yml                   # PostgreSQL + Redis + API (dev)
 README.md  DECISIONS.md  AI_USAGE.md
 ```
@@ -189,8 +190,62 @@ feature at a time (never the whole project at once).
   towards the student's due here, because the due belongs to
   the enrolment; a reversed payment frees the due again.
   Unknown branch → 404.
-- **M11 — Load test** (bonus): load-test script + results.
+- **M11 — Load test** (bonus, done): deterministic load-test driver
+  under `load-test/` + measured results (see "Load test" below).
+  Concurrent enrolments, concurrent payments on one student (exactly
+  10 of 20 succeed, 10 rejected with 422, receipts 0100000001–
+  0100000010 with no gaps or duplicates, final due 0) and mixed reads.
 - **M12 — Final audit**: dependency audit, security review, docs, submission.
+
+## Load test (M11, bonus)
+
+The driver lives in `load-test/` and is run from the repo root:
+
+```bash
+./load-test/run.sh [--workers 10] [--enrolments 50] [--payments 20] [--reads 200]
+```
+
+It boots the **real API in-process** (WebApplicationFactory, the same
+pattern as the API tests) against a **file-based SQLite database**
+(WAL mode, 30-second busy timeout, so concurrent writers serialize
+at the database instead of failing with SQLITE_BUSY), seeds one
+branch and one program (two courses, 6000 + 4000 = 10000 taka), and
+runs three scenarios with concurrent HTTP requests. The driver exits
+0 only when every correctness check passes, and writes the full
+numbers to `load-test/results.json`.
+
+### Measured results (2026-12-08)
+
+Setup: Linux VM, Ubuntu 24.04.5 LTS, 4 vCPU, ~8 GB RAM, .NET 8.0.428,
+10 workers. Database: SQLite file (WAL, busy_timeout 30s).
+Transport: in-process TestServer (no real network). No PostgreSQL or
+Redis runs in this sandbox — these are test-double numbers, not
+production numbers; re-run against `docker compose up` for those.
+
+| Scenario | Requests | Failures | Wall | Throughput | Mean | p50 | p95 | p99 | Max |
+|---|---|---|---|---|---|---|---|---|---|
+| Concurrent enrolments (50 students, payable 10000 each) | 50 | 0 | 1.01 s | 49.3 req/s | 104.5 ms | 17.8 ms | 516.4 ms | 778.1 ms | 778.1 ms |
+| Concurrent payments, one student (20 × 1000 taka vs due 10000) | 20 | 0 | 3.67 s | 5.4 req/s | 1189.1 ms | 69.1 ms | 3516.1 ms | 3666.3 ms | 3666.3 ms |
+| Mixed reads (`GET /students`, daily collection, branch due) | 200 | 0 | 0.56 s | 356.7 req/s | 27.5 ms | 13.5 ms | 75.7 ms | 123.8 ms | 125.5 ms |
+
+Correctness under load (the point of the test):
+
+- Enrolments: all 50 returned 201, every one with totalPayable 10000.
+- Payments: exactly **10 succeeded** and **10 were rejected with
+  422** (due exhausted). Receipts were exactly **0100000001–
+  0100000010** — no gaps, no duplicates. Final account:
+  totalPaid 10000, due 0. No overpayment.
+- Reads: all 200 returned 200.
+
+How to read the numbers: payments on the **same** student are
+serialized by design (per-student lock + serializable transaction,
+M7), so the 5.4 req/s is the worst-case same-student figure, not
+the system's general payment throughput — the p50 of 69.1 ms is
+one uncontended payment, the tail is queueing behind the lock.
+Enrolments and reads show the same shape (fast p50, long tail)
+because SQLite has a single writer. Numbers move between runs on
+a shared VM (an earlier run gave enrolments 77.7 req/s and reads
+254.9 req/s); treat them as an order of magnitude, not a benchmark.
 
 ## Key business rules (from the brief)
 
