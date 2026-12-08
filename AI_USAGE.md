@@ -909,3 +909,10 @@ transactions). See `DECISIONS.md`.
   numbers are test-double numbers, not production numbers.
   M12 must re-run the driver against `docker compose up`
   (real PostgreSQL + Redis) and record those numbers too.
+- ✅ Pushed to GitHub (commit
+  42e1608e959adab8bd309e49968dc7ce3744744a, "Milestone 11: Load
+  test (deterministic driver, concurrent enrolments/payments/
+  reads, results)"); remote verified with `list_commits` (head
+  is 42e1608e, on top of M10's 5188cafd) and `get_file_contents`
+  (the new `load-test/StudentFeeLedger.LoadTest/Program.cs`
+  exists on the remote).
