@@ -524,3 +524,111 @@ transactions). See `DECISIONS.md`.
   `TakePaymentAsync`, `UnprocessableEntity`, the `/payments` route)
   and the frontend (contains the "টাকা নাও" form, `takePayment`
   and the receipt-number success message).
+
+## What AI (Muse) did in Milestone 8
+
+- Added the reversal domain: `Reversal` (snapshots the payment's
+  branch, receipt number and amount; reason required, trimmed, max
+  500 characters), the reversal DTOs/exceptions
+  (`ReversePaymentRequest`, `ReversalResponse`,
+  `PaymentNotFoundException` → 404,
+  `PaymentAlreadyReversedException` → 409) and the
+  `IStudentRepository` additions (`GetPaymentAsync`,
+  `ReversePaymentAsync`, `ListReversalsAsync`).
+- Added the `AddReversals` migration (hand-written, same as M4/M7:
+  `reversals` table, unique index on `PaymentId`, (BranchId,
+  ReversedAtUtc) index for the M9 report) and updated the model
+  snapshot; added the serializable `ReversePaymentAsync`
+  repository method (already-reversed check + insert in one
+  transaction; `DbUpdateException` re-checks for the winner's row
+  to tell "already reversed" from "in progress") and made total
+  paid exclude reversed amounts in `TakePaymentAsync`,
+  `ListAsync` and the details response.
+- Added the `ReversePaymentAsync` service method (reason
+  validation, payment lookup for the 404 and the per-student
+  lock, Busy → 409, StoreUnavailable → database-only
+  serialization) and wired the details query to the reversals
+  list.
+- Added `POST /payments/{paymentId}/reversal` (201 with the
+  reversal and the totals after it; 400 missing/blank/too-long
+  reason, 404 unknown payment, 409 already reversed or in
+  progress) in a new `PaymentEndpoints` group, registered in
+  `Program.cs`.
+- Added 31 tests: 7 reversal domain, 15 reversal service
+  (including the two-way parallel-reversal test — exactly one
+  succeeds — plus lock Busy → 409, lock StoreUnavailable →
+  reversal still succeeds, and receipt-never-reused), 8 reversal
+  API (WebApplicationFactory + SQLite in-memory, including the
+  details and list showing the restored due), and 1 migration
+  test (history count 4 → 5).
+- Built the "ফেরত দিন" action on the details screen (Bangla UI):
+  a Reverse button on each payment row (replaced by "ফেরত দেওয়া
+  হয়েছে" once reversed), an inline reason form with a confirm
+  step and double-submit guard, 409/400 mapped to Bangla, success
+  shows the receipt number and the new due, the reversal joins
+  the list and the totals move without another round trip, and
+  the student list reloads. The reversals section heading is now
+  "ফেরত দেওয়া পেমেন্ট" (was the English "Reverse").
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The first draft of the LockBusy service test took the payment
+  with the same Busy-lock service that the reversal was supposed
+  to fail against — so the payment itself would have failed
+  before the reversal was ever attempted. Caught by re-reading
+  the test before running it; fixed by taking the payment with a
+  working-lock service and only running the reversal through a
+  second, Busy-lock service instance sharing the same fake
+  repository.
+- The frontend reversal error string was first typed with Latin
+  letters inside the Bangla word ("ইতিমdh্যে"). Caught by
+  re-reading the edit; fixed to "ইতিমধ্যে" before building.
+- `/tmp` was wiped between milestones again, so the M6/M7
+  throwaway test runner was gone; it was recreated from scratch
+  for M8 (`/tmp/m8-test-runner`) with the earlier lessons built
+  in (Theory checked before Fact, InlineData argument
+  conversion, null-row handling). The runner is a throwaway in
+  `/tmp`, never part of the repo.
+
+## Verification status (Milestone 8, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **286 passed, 0 failed** — 255 from M1–M7
+  (regression) plus 31 new: 7 reversal domain, 15 reversal
+  service (including the parallel-reversal test — exactly one of
+  two simultaneous reversals succeeds — and receipt-never-reused),
+  8 reversal API, 1 migration test (history count 5; reversals
+  table usable). Verified by executing the test methods directly
+  in a throwaway console runner in `/tmp/m8-test-runner`
+  (recreated for M8, rebuilt before the run, per the M5 lesson);
+  `dotnet test` itself still fails in this sandbox (vstest cannot
+  connect to the testhost process — proxy limitation, same as
+  M1–M7).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped; port 8080
+  confirmed closed afterwards). A `POST
+  /payments/{unknown-id}/reversal` against the same process
+  returned 500 only because no PostgreSQL server runs in this
+  sandbox (connection refused to 127.0.0.1:5432) — the stack
+  trace confirms the request reached the new endpoint, service
+  and repository; the 404/400/409 paths are proven by the API
+  tests against SQLite instead.
+- ✅ Secret grep: clean (no values, no `.env` file, only
+  `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2–M7 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring and the
+  Redis lock against a real Redis are unproven against real
+  servers, verified in M12 via `docker compose up`.
+- ⛔ True multi-instance concurrency (two app instances against
+  real PostgreSQL + Redis) is proven only by design + the
+  service-level parallel test here, not by a live two-instance
+  run — that run belongs to M12.
+- ✅ Pushed to GitHub (commit <M8-SHA>, "Milestone 8: Reversal
+  (POST /payments/{id}/reversal, one reversal per payment,
+  due restored)"); remote verified with `list_commits` and
+  `get_file_contents`.

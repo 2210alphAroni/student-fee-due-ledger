@@ -77,9 +77,9 @@ public sealed class StudentService
     /// Unknown id is a 404. The branch and program names come from
     /// the same repository lookups enrolment uses — the foreign keys
     /// are delete-restricted, so both always exist for an enrolment.
-    /// Total paid is the sum of the student's payments (all of them
-    /// count until reversals arrive in M8) and due is total payable
-    /// minus total paid.
+    /// Total paid is the sum of the student's payments minus the
+    /// amounts of its reversed payments (M8), and due is total
+    /// payable minus total paid.
     /// </summary>
     public async Task<StudentDetailsResponse> GetStudentDetailsAsync(Guid studentId, CancellationToken cancellationToken = default)
     {
@@ -92,7 +92,8 @@ public sealed class StudentService
         var branch = await _students.GetBranchAsync(student.BranchId, cancellationToken);
         var program = await _students.GetProgramAsync(student.ProgramId, cancellationToken);
         var payments = await _students.ListPaymentsAsync(studentId, cancellationToken);
-        return StudentDetailsResponse.From(student, branch?.Name ?? string.Empty, program?.Name ?? string.Empty, payments);
+        var reversals = await _students.ListReversalsAsync(studentId, cancellationToken);
+        return StudentDetailsResponse.From(student, branch?.Name ?? string.Empty, program?.Name ?? string.Empty, payments, reversals);
     }
 
     /// <summary>
@@ -133,6 +134,80 @@ public sealed class StudentService
                 await acquisition.Releaser.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Reverse a payment (POST /payments/{paymentId}/reversal, M8).
+    /// The reason is validated first (400 — the brief requires a
+    /// reason). Then the payment is looked up (404 when unknown)
+    /// so the per-student lock can cover the payment's student:
+    /// a payment and a reversal on the same student can never run
+    /// at once, even across app instances. A lock that stays held
+    /// means another operation is in progress (409); a lock store
+    /// that cannot be reached means the operation proceeds with
+    /// database-only serialization — the serializable transaction
+    /// plus the unique index on the payment still guarantee the
+    /// brief's rules (see DECISIONS.md M7/M8), so a reversal is
+    /// never refused just because the cache is down. The
+    /// already-reversed check and the insert run atomically inside
+    /// the repository transaction, so a second reversal is a 409.
+    /// </summary>
+    public async Task<ReversalResponse> ReversePaymentAsync(Guid paymentId, ReversePaymentRequest? request, CancellationToken cancellationToken = default)
+    {
+        var reason = ValidateReversalReason(request);
+
+        var payment = await _students.GetPaymentAsync(paymentId, cancellationToken);
+        if (payment is null)
+        {
+            throw new PaymentNotFoundException(paymentId);
+        }
+
+        var acquisition = await _lock.AcquireAsync(payment.StudentId, cancellationToken);
+        try
+        {
+            if (acquisition.Outcome == LockAcquisitionOutcome.Busy)
+            {
+                throw new StudentOperationInProgressException(payment.StudentId);
+            }
+
+            // StoreUnavailable falls through: the database transaction
+            // is the correctness backstop (see the lock documentation).
+            var result = await _students.ReversePaymentAsync(paymentId, reason, cancellationToken);
+            return ReversalResponse.From(result);
+        }
+        finally
+        {
+            if (acquisition.Releaser is not null)
+            {
+                await acquisition.Releaser.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Validates a reversal request: a reason is required (the
+    /// brief says the cashier must write one), trimmed, at most
+    /// 500 characters.
+    /// </summary>
+    private static string ValidateReversalReason(ReversePaymentRequest? request)
+    {
+        if (request is null)
+        {
+            throw new ValidationException("reversal", "A reason is required to reverse a payment.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Reason))
+        {
+            throw new ValidationException("reason", "A reason is required to reverse a payment.");
+        }
+
+        var reason = request.Reason.Trim();
+        if (reason.Length > Domain.Payments.Reversal.MaxReasonLength)
+        {
+            throw new ValidationException("reason", $"Reason must be at most {Domain.Payments.Reversal.MaxReasonLength} characters long.");
+        }
+
+        return reason;
     }
 
     /// <summary>

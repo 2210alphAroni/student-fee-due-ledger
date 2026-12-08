@@ -5,16 +5,17 @@ namespace StudentFeeLedger.Api.Endpoints;
 
 /// <summary>
 /// Enrolment, student-list, student-details and take-payment
-/// endpoints (assignment API #6, #7, #8 and #9). Error mapping is
-/// explicit and predictable: invalid input → 400, unknown branch,
-/// program or student → 404, a course that is not part of the chosen
-/// program → 400, a payment above the remaining due → 422, another
-/// payment for the same student already in progress (or a receipt
-/// sequence exhausted) → 409. The list takes an optional
-/// <c>?search=</c> query parameter (name or mobile, partial,
-/// case-insensitive); a missing or blank search lists everyone.
-/// Anything unexpected is left to the framework's default 500
-/// handling.
+/// endpoints (assignment API #6, #7, #8 and #9). The reversal
+/// endpoint (API #10) lives in <see cref="PaymentEndpoints"/>.
+/// Error mapping is explicit and predictable: invalid input → 400,
+/// unknown branch, program or student → 404, a course that is not
+/// part of the chosen program → 400, a payment above the remaining
+/// due → 422, another payment for the same student already in
+/// progress (or a receipt sequence exhausted) → 409. The list takes
+/// an optional <c>?search=</c> query parameter (name or mobile,
+/// partial, case-insensitive); a missing or blank search lists
+/// everyone. Anything unexpected is left to the framework's default
+/// 500 handling.
 /// </summary>
 public static class StudentEndpoints
 {

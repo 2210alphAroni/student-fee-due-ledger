@@ -582,3 +582,103 @@ Same as M2–M6. No Redis runs in this sandbox, so the API tests
 also prove the lock fallback end to end: the Redis lock reports
 StoreUnavailable and every payment still goes through on the
 database transaction alone.
+
+## M8 — Reversal
+
+### The reversal snapshots the payment, and the payment row never changes
+
+A `Reversal` records the original payment's branch, receipt
+number and amount, the cashier's reason and the reversal time
+(`Reversal.Create` takes the payment and copies those fields).
+The payment row itself is never edited or deleted — the brief
+forbids both — so a reversed payment still appears in the
+student's payment history, but its amount no longer counts
+towards the total paid. Reversal is always in full, never in
+part: the brief has no partial-reversal rule, and a partial
+reversal would make the receipt-number and due rules ambiguous.
+
+### One reversal per payment: checked in the transaction, unique index as backstop
+
+`ReversePaymentAsync` runs in one serializable transaction: it
+re-reads the payment, checks for an existing reversal row for
+that payment (409 when one exists), inserts the reversal, and
+commits. A unique index on `reversals.payment_id` is the backstop:
+if two transactions somehow both passed the check, the second
+insert fails and rolls back instead of writing a second
+reversal. The `DbUpdateException` handler re-checks after the
+rollback — a reversal row now visible means the other reversal
+won (409 "already reversed"), otherwise the cashier retries
+(409 "in progress"). The receipt counter is never touched by a
+reversal: the reversed receipt number is never reused because
+receipt numbers only ever come from the counter, and the next
+payment simply takes the next sequence number (proven by test:
+pay → 0100000001, reverse, pay again → 0100000002).
+
+### The reason is required, at most 500 characters
+
+The brief says the cashier must write a reason for the Reverse
+button. The service validates it (400 when missing, blank or
+over 500 characters) and trims it; the domain enforces the same
+rule in `Reversal.Create`. 500 characters is a reasonable bound
+for a short explanation, recorded here because the brief does not
+specify one. The reversal time is always "now" (server time):
+the brief gives no client-supplied time for a reversal, unlike
+`receivedAt` for payments.
+
+### Totals exclude reversed amounts, everywhere
+
+Total paid is the sum of a student's payments minus the amounts
+of its reversed payments, and due is total payable minus that.
+The rule is applied in all three places that compute totals, so
+the list, the details and the payment/reversal responses can
+never disagree: the repository's `TakePaymentAsync` due check
+(so a reversed payment frees the due for a new payment),
+`ListAsync` (a second grouped query for reversed amounts per
+student), and the details response (payments minus reversals).
+The fake repository in the service tests mirrors the same rule
+with one `TotalPaidFor` helper.
+
+### Reversal day and branch are fixed at reversal time, for M9
+
+The reversal row stores the original payment's branch and the
+reversal timestamp, and the (BranchId, ReversedAtUtc) index
+serves the daily collection report. A reversal counts on its
+reversal day in the original payment's branch — never in the
+cashier's current branch, and never on the payment's day — so a
+later reversal never changes an earlier day's report. "Day"
+means the Asia/Dhaka calendar day, as decided in M1.
+
+### Concurrency: the same per-student lock as payments
+
+A reversal and a payment on the same student must serialize
+(the brief: concurrent operations on the same student). The
+service looks the payment up first (404 when unknown), then
+acquires the per-student Redis lock for that payment's student
+— Busy → 409, StoreUnavailable → proceed with database-only
+serialization, exactly like M7's payment flow. The lock is the
+coordination layer; the serializable transaction plus the
+unique index is the source of truth. Two simultaneous reversals
+of the same payment were proven to yield exactly one success at
+the service level; true multi-instance concurrency can only be
+proven in M12 (`docker compose up`), same honest limit as M7.
+
+### The frontend guards double-submit; the server guards double-reversal
+
+The "ফেরত দিন" button opens an inline reason form with a
+confirm step, and the confirm button disables while the request
+is in flight, so double-clicking cannot send two requests. If
+two requests somehow reach the server anyway, the per-student
+lock serializes them and the second one finds the first
+reversal already recorded — a 409 ("already reversed"), never a
+second reversal. A reversed payment's row shows "ফেরত দেওয়া
+হয়েছে" instead of the button, so the cashier cannot even try
+again from the UI. On success the reversal joins the list and
+the totals move in place, and the student list reloads.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M7: no PostgreSQL server exists in this sandbox, so
+the API tests boot the real API through `WebApplicationFactory`
+and swap the Npgsql `DbContext` for SQLite in-memory. The final
+audit (M12) must still exercise the API once against real
+PostgreSQL via `docker compose up`.

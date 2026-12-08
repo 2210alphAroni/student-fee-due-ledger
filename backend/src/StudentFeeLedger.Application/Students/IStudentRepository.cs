@@ -64,7 +64,8 @@ public interface IStudentRepository
     /// <see cref="ReceiptSequenceExhaustedException"/> when the
     /// branch has no receipt numbers left. A failed payment consumes
     /// no receipt number — the counter and the insert commit or roll
-    /// back together.
+    /// back together. The due is computed against the live total
+    /// paid, which excludes reversed payments (M8).
     /// </summary>
     Task<PaymentResult> TakePaymentAsync(
         Guid studentId,
@@ -74,12 +75,45 @@ public interface IStudentRepository
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// The payment with the given id, or null when it does not
+    /// exist. Used by the reversal use case (M8) to find the
+    /// student the per-student lock must cover before reversing.
+    /// </summary>
+    Task<Payment?> GetPaymentAsync(Guid paymentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reverses a payment, atomically: the already-reversed check
+    /// and the reversal insert run in one serializable transaction,
+    /// so two concurrent reversals of the same payment can never
+    /// both succeed. Throws <see cref="PaymentNotFoundException"/>
+    /// for an unknown payment and
+    /// <see cref="PaymentAlreadyReversedException"/> when the
+    /// payment was already reversed. The reversed amount stops
+    /// counting towards the student's total paid (the due goes back
+    /// up), and the reversed receipt number is never reused — the
+    /// receipt counter is not touched by a reversal, so the next
+    /// payment simply takes the next sequence number.
+    /// </summary>
+    Task<ReversalResult> ReversePaymentAsync(
+        Guid paymentId,
+        string reason,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Every payment for one student, oldest first (by
     /// <c>ReceivedAtUtc</c>, then receipt number). Reversals are
-    /// listed separately by the reversal feature (M8); until then
-    /// every payment counts towards the total paid.
+    /// listed separately by <see cref="ListReversalsAsync"/>; a
+    /// reversed payment still appears here (it happened), but its
+    /// amount no longer counts towards the total paid.
     /// </summary>
     Task<IReadOnlyList<Payment>> ListPaymentsAsync(Guid studentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Every reversal for one student, oldest first (by
+    /// <c>ReversedAtUtc</c>, then receipt number). A reversal
+    /// belongs to the student through its payment.
+    /// </summary>
+    Task<IReadOnlyList<Reversal>> ListReversalsAsync(Guid studentId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -90,10 +124,20 @@ public interface IStudentRepository
 public sealed record PaymentResult(Payment Payment, string BranchName, int TotalPaid, int Due);
 
 /// <summary>
+/// The outcome of reversing a payment: the created reversal, the
+/// student it belongs to, the name of the original payment's branch
+/// (a reversal counts in that branch's daily collection report),
+/// and the student's totals after this reversal — the reversed
+/// amount no longer counts towards what was paid, so the due goes
+/// back up.
+/// </summary>
+public sealed record ReversalResult(Reversal Reversal, Guid StudentId, string BranchName, int TotalPaid, int Due);
+
+/// <summary>
 /// One row of the student list: the enrolment plus the names the
 /// list shows. The program and branch names come from joins — the
 /// foreign keys are delete-restricted, so every enrolment has both.
 /// <see cref="TotalPaid"/> is the sum of the student's payments
-/// (all of them count until reversals arrive in M8).
+/// minus the amounts of its reversed payments.
 /// </summary>
 public sealed record StudentListRow(Student Student, string BranchName, string ProgramName, int TotalPaid);

@@ -80,7 +80,10 @@ migration test. M3 adds program domain, service and API tests (59 new
 tests, 92 in total). M4 adds enrolment domain, service and API tests
 (81 new tests, 173 in total). M5 adds student-list service and API
 tests (21 new tests, 194 in total). M6 adds student-details service
-and API tests (5 new tests, 199 in total). No PostgreSQL server is needed to run the tests:
+and API tests (5 new tests, 199 in total). M7 adds payment domain,
+service and API tests (56 new tests, 255 in total). M8 adds reversal
+domain, service and API tests (31 new tests, 286 in total). No
+PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
 is provider-agnostic (no raw SQL), so the same code runs against
@@ -94,7 +97,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–9 of 11)
+## API (implemented: 1–10 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -107,7 +110,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 7 | `GET /students` | List students with due | ✅ M5 |
 | 8 | `GET /students/{studentId}` | Full student account | ✅ M6 |
 | 9 | `POST /students/{studentId}/payments` | Take a payment | ✅ M7 |
-| 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | M8 |
+| 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | ✅ M8 |
 | 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | M9 |
 
 ## Milestones
@@ -152,7 +155,19 @@ feature at a time (never the whole project at once).
   when Redis is down. `receivedAt` is optional (defaults to now),
   never in the future (60 seconds of clock-skew tolerance), and
   stored with timezone; all times are shown in Asia/Dhaka.
-- **M8 — Reversal**: `POST /payments/{id}/reversal`, second reversal 409.
+- **M8 — Reversal** (done): `POST /payments/{id}/reversal` +
+  "ফেরত দিন" action on each payment row of the details screen.
+  A payment is reversed at most once (second reversal → 409);
+  the reason is required (max 500 characters); the reversed
+  amount stops counting towards total paid, so the due goes back
+  up; the reversed receipt number is never reused — the next
+  payment simply takes the next sequence number. The reversal
+  records the original payment's branch, receipt number and
+  amount, with the reversal time, so the daily collection report
+  (M9) counts it on its reversal day in the original payment's
+  branch. Concurrent reversals of the same payment are serialized
+  by the same per-student lock as payments, with the serializable
+  database transaction as the source of truth.
 - **M9 — Daily collection report**:
   `GET /branches/{id}/collections?date=YYYY-MM-DD`.
 - **M10 — Branch due report** (bonus): total due per branch, grouped by program.

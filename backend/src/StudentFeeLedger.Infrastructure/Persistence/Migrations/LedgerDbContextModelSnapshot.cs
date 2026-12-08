@@ -212,6 +212,46 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("receipt_counters", (string)null);
             });
 
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.Reversal", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("Amount")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("BranchId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("character varying(500)");
+
+                b.Property<DateTimeOffset>("ReversedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ReceiptNumber")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("character varying(10)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BranchId", "ReversedAtUtc");
+
+                b.HasIndex("PaymentId")
+                    .IsUnique();
+
+                b.ToTable("reversals", (string)null);
+            });
+
         modelBuilder.Entity("StudentFeeLedger.Domain.Students.StudentCourse", b =>
             {
                 b.Property<Guid>("Id")
@@ -267,6 +307,21 @@ partial class LedgerDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("StudentFeeLedger.Domain.Branches.Branch", null)
                     .WithMany()
                     .HasForeignKey("BranchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("StudentFeeLedger.Domain.Payments.Reversal", b =>
+            {
+                b.HasOne("StudentFeeLedger.Domain.Branches.Branch", null)
+                    .WithMany()
+                    .HasForeignKey("BranchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("StudentFeeLedger.Domain.Payments.Payment", null)
+                    .WithMany()
+                    .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

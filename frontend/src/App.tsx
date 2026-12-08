@@ -147,6 +147,24 @@ type PaymentResult = {
   createdAtUtc: string
 }
 
+// Response body for a reversal (POST /payments/{id}/reversal,
+// M8): the reversed payment's receipt number and the student's
+// totals after the reversal — the due goes back up.
+type ReversalResult = {
+  id: string
+  paymentId: string
+  studentId: string
+  branchId: string
+  branchName: string
+  receiptNumber: string
+  amount: number
+  reason: string
+  reversedAtUtc: string
+  totalPaid: number
+  due: number
+  createdAtUtc: string
+}
+
 function apiErrorMessage(data: ApiError | null): string {
   if (data?.errors) {
     const first = Object.values(data.errors).flat()[0]
@@ -202,12 +220,21 @@ function App() {
   const [searchText, setSearchText] = useState('')
 
   // Student details (M6): loaded when a row's "হিসাব দেখুন" button
-  // is clicked. Payments are filled in by M7; reversals stay empty
-  // until M8.
+  // is clicked. Payments are filled in by M7, reversals by M8.
   const [detailsId, setDetailsId] = useState<string | null>(null)
   const [details, setDetails] = useState<StudentDetails | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
   const [detailsError, setDetailsError] = useState<string | null>(null)
+
+  // Reverse a payment (M8): reason + confirm step per payment row.
+  // The button stays disabled while the request is in flight, so
+  // double-clicking "ফেরত দিন" cannot create two reversals; the
+  // server also allows only one reversal per payment (409).
+  const [reversingPaymentId, setReversingPaymentId] = useState<string | null>(null)
+  const [reversalReason, setReversalReason] = useState('')
+  const [reversing, setReversing] = useState(false)
+  const [reversalError, setReversalError] = useState<string | null>(null)
+  const [reversalSuccess, setReversalSuccess] = useState<string | null>(null)
 
   // Take payment (M7): amount + optional receivedAt, taken at the
   // cashier's selected branch. The button stays disabled while the
@@ -233,6 +260,10 @@ function App() {
       setPaymentReceivedAt('')
       setPaymentError(null)
       setPaymentSuccess(null)
+      setReversingPaymentId(null)
+      setReversalReason('')
+      setReversalError(null)
+      setReversalSuccess(null)
       try {
         const res = await fetch(`${apiUrl}/students/${studentId}`)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -345,6 +376,71 @@ function App() {
       setPaymentError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
     } finally {
       setPaying(false)
+    }
+  }
+
+  async function reversePayment(paymentId: string) {
+    if (!apiUrl || reversing || !details) return
+    const reason = reversalReason.trim()
+    if (!reason) {
+      setReversalError('ফেরতের কারণ লিখুন।')
+      return
+    }
+    setReversing(true)
+    setReversalError(null)
+    setReversalSuccess(null)
+    try {
+      const res = await fetch(`${apiUrl}/payments/${paymentId}/reversal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      })
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as ApiError | null
+        if (res.status === 409) {
+          setReversalError('এই পেমেন্ট ইতিমধ্যে ফেরত দেওয়া হয়েছে।')
+        } else if (data?.errors?.reason) {
+          setReversalError('ফেরতের কারণ লিখুন।')
+        } else {
+          setReversalError(apiErrorMessage(data))
+        }
+        return
+      }
+      const reversed = (await res.json()) as ReversalResult
+      // Update the open account in place: the reversal joins the
+      // list (kept in reversal-time order, like the server's) and
+      // the totals move, without another round trip.
+      setDetails({
+        ...details,
+        totalPaid: reversed.totalPaid,
+        due: reversed.due,
+        reversals: [
+          ...details.reversals,
+          {
+            id: reversed.id,
+            paymentId: reversed.paymentId,
+            receiptNumber: reversed.receiptNumber,
+            amount: reversed.amount,
+            reason: reversed.reason,
+            reversedAtUtc: reversed.reversedAtUtc,
+          },
+        ].sort(
+          (a, b) =>
+            a.reversedAtUtc.localeCompare(b.reversedAtUtc) ||
+            a.receiptNumber.localeCompare(b.receiptNumber),
+        ),
+      })
+      setReversingPaymentId(null)
+      setReversalReason('')
+      setReversalSuccess(
+        `পেমেন্ট ফেরত দেওয়া হয়েছে — রসিদ নম্বর ${reversed.receiptNumber}। বাকি ${reversed.due} টাকা।`,
+      )
+      // The student list below shows totals too.
+      await loadStudents(searchText)
+    } catch {
+      setReversalError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
+    } finally {
+      setReversing(false)
     }
   }
 
@@ -1204,6 +1300,7 @@ function App() {
                       <th>রসিদ নম্বর</th>
                       <th>টাকা</th>
                       <th>নেওয়ার সময়</th>
+                      <th>ফেরত</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1212,13 +1309,78 @@ function App() {
                         <td>{p.receiptNumber}</td>
                         <td>{p.amount} টাকা</td>
                         <td>{new Date(p.receivedAtUtc).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' })}</td>
+                        <td>
+                          {details.reversals.some((r) => r.paymentId === p.id) ? (
+                            <span className="note">ফেরত দেওয়া হয়েছে</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => {
+                                setReversingPaymentId(p.id)
+                                setReversalReason('')
+                                setReversalError(null)
+                                setReversalSuccess(null)
+                              }}
+                              disabled={reversing}
+                            >
+                              ফেরত দিন
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
 
-              <h3>Reverse</h3>
+              {reversingPaymentId !== null && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void reversePayment(reversingPaymentId)
+                  }}
+                >
+                  <label>
+                    ফেরতের কারণ
+                    <input
+                      type="text"
+                      value={reversalReason}
+                      maxLength={500}
+                      placeholder="যেমন: ভুল স্টুডেন্টের টাকা নেওয়া হয়েছে"
+                      onChange={(e) => setReversalReason(e.target.value)}
+                      disabled={reversing}
+                    />
+                  </label>
+                  <button type="submit" disabled={reversing || reversalReason.trim() === ''}>
+                    {reversing ? 'ফেরত দেওয়া হচ্ছে…' : 'ফেরত নিশ্চিত করুন'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      setReversingPaymentId(null)
+                      setReversalReason('')
+                      setReversalError(null)
+                    }}
+                    disabled={reversing}
+                  >
+                    বাতিল
+                  </button>
+                  {reversalError && (
+                    <p className="error" role="alert">
+                      {reversalError}
+                    </p>
+                  )}
+                </form>
+              )}
+              {reversalSuccess && (
+                <p className="success" role="status">
+                  {reversalSuccess}
+                </p>
+              )}
+
+              <h3>ফেরত দেওয়া পেমেন্ট</h3>
               {details.reversals.length === 0 ? (
                 <p className="note">এখনো কোনো পেমেন্ট reverse হয়নি।</p>
               ) : (
@@ -1255,6 +1417,10 @@ function App() {
                   setPaymentReceivedAt('')
                   setPaymentError(null)
                   setPaymentSuccess(null)
+                  setReversingPaymentId(null)
+                  setReversalReason('')
+                  setReversalError(null)
+                  setReversalSuccess(null)
                 }}
               >
                 হিসাব বন্ধ করুন
@@ -1265,7 +1431,7 @@ function App() {
       )}
 
       <p className="note">
-        Milestone 7 — take payment (receipt numbers, due check, per-student concurrency).
+        Milestone 8 — reversal (one reversal per payment, due restored, receipt never reused).
       </p>
     </main>
   )

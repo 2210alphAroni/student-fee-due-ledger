@@ -797,6 +797,270 @@ public sealed class StudentServiceTests
         Assert.Equal(19750, row.Due);
     }
 
+    // ---- Milestone 8: reversal ----
+
+    private static async Task<PaymentResponse> TakeStandardPaymentAsync(
+        StudentService service, Guid studentId, FakeStudentRepository repo, int amount = 10000) =>
+        await service.TakePaymentAsync(studentId, new TakePaymentRequest(amount, null, repo.BranchId));
+
+    [Fact]
+    public async Task ReversePayment_RestoresDue_AndReturnsReversal()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        var reversal = await service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("  ভুল স্টুডেন্ট  "));
+
+        Assert.NotEqual(Guid.Empty, reversal.Id);
+        Assert.Equal(payment.Id, reversal.PaymentId);
+        Assert.Equal(studentId, reversal.StudentId);
+        Assert.Equal(repo.BranchId, reversal.BranchId);
+        Assert.Equal("Dhanmondi", reversal.BranchName);
+        Assert.Equal("0100000001", reversal.ReceiptNumber);
+        Assert.Equal(10000, reversal.Amount);
+        Assert.Equal("ভুল স্টুডেন্ট", reversal.Reason);
+        Assert.True(reversal.ReversedAtUtc <= DateTimeOffset.UtcNow);
+        Assert.True(reversal.ReversedAtUtc >= DateTimeOffset.UtcNow.AddMinutes(-1));
+        // The reversed amount stops counting: the due is whole again.
+        Assert.Equal(0, reversal.TotalPaid);
+        Assert.Equal(29750, reversal.Due);
+    }
+
+    [Fact]
+    public async Task ReversePayment_SecondReversal_ThrowsPaymentAlreadyReversedException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        await service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong student"));
+
+        var ex = await Assert.ThrowsAsync<PaymentAlreadyReversedException>(() =>
+            service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong amount")));
+        Assert.Equal(payment.Id, ex.PaymentId);
+        Assert.Equal("0100000001", ex.ReceiptNumber);
+
+        // The totals were restored exactly once.
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(0, details.TotalPaid);
+        Assert.Equal(29750, details.Due);
+        Assert.Single(details.Reversals);
+    }
+
+    [Fact]
+    public async Task ReversePayment_UnknownPayment_ThrowsPaymentNotFoundException()
+    {
+        var service = new StudentService(SeededRepository(), new FakeStudentOperationLock());
+
+        await Assert.ThrowsAsync<PaymentNotFoundException>(() =>
+            service.ReversePaymentAsync(Guid.NewGuid(), new ReversePaymentRequest("wrong student")));
+    }
+
+    [Fact]
+    public async Task ReversePayment_NullRequest_ThrowsValidationException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.ReversePaymentAsync(payment.Id, null));
+        Assert.True(ex.Errors.ContainsKey("reversal"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ReversePayment_MissingOrBlankReason_ThrowsValidationException(string? reason)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest(reason)));
+        Assert.True(ex.Errors.ContainsKey("reason"));
+    }
+
+    [Fact]
+    public async Task ReversePayment_ReasonTooLong_ThrowsValidationException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest(new string('ক', 501))));
+        Assert.True(ex.Errors.ContainsKey("reason"));
+    }
+
+    [Fact]
+    public async Task ReversePayment_LockBusy_ThrowsStudentOperationInProgressException()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        // The payment was taken with a working lock; only the
+        // reversal runs while the lock reports Busy.
+        var busyService = new StudentService(repo, new FakeStudentOperationLock(LockAcquisitionOutcome.Busy));
+        await Assert.ThrowsAsync<StudentOperationInProgressException>(() =>
+            busyService.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong student")));
+
+        // Nothing was reversed: the totals are unchanged.
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(10000, details.TotalPaid);
+        Assert.Equal(19750, details.Due);
+        Assert.Empty(details.Reversals);
+    }
+
+    [Fact]
+    public async Task ReversePayment_LockStoreUnavailable_StillSucceeds()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock(LockAcquisitionOutcome.StoreUnavailable));
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        // The lock store (Redis) is down, so the service falls back
+        // to database-only serialization and the reversal still goes
+        // through — a reversal is never refused just because the
+        // cache is down.
+        var reversal = await service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong student"));
+        Assert.Equal("0100000001", reversal.ReceiptNumber);
+        Assert.Equal(0, reversal.TotalPaid);
+        Assert.Equal(29750, reversal.Due);
+    }
+
+    [Fact]
+    public async Task ReversePayment_ConcurrentReversals_ExactlyOneSucceeds()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo);
+
+        // Two cashiers reverse the same payment at the same time:
+        // exactly one reversal happens; the other gets a 409.
+        var tasks = new[]
+        {
+            TryReversePaymentAsync(service, payment.Id, "wrong student"),
+            TryReversePaymentAsync(service, payment.Id, "wrong student"),
+        };
+        var results = await Task.WhenAll(tasks);
+
+        var successes = results.Where(r => r is not null).ToList();
+        Assert.Single(successes);
+        Assert.Equal("0100000001", successes[0]!.ReceiptNumber);
+
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(0, details.TotalPaid);
+        Assert.Equal(29750, details.Due);
+        Assert.Single(details.Reversals);
+    }
+
+    /// <summary>
+    /// Reverses one payment, returning the response on success and
+    /// null when the payment was already reversed. Any other
+    /// failure is a test failure, not an expected outcome.
+    /// </summary>
+    private static async Task<ReversalResponse?> TryReversePaymentAsync(
+        StudentService service, Guid paymentId, string reason)
+    {
+        try
+        {
+            return await service.ReversePaymentAsync(paymentId, new ReversePaymentRequest(reason));
+        }
+        catch (PaymentAlreadyReversedException)
+        {
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task ReversePayment_ReceiptNumberNeverReused()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var first = await TakeStandardPaymentAsync(service, studentId, repo, 5000);
+
+        await service.ReversePaymentAsync(first.Id, new ReversePaymentRequest("wrong amount"));
+
+        // The reversed receipt number 0100000001 is never handed
+        // out again: the next payment takes the next sequence
+        // number, and only its amount counts towards the total.
+        var second = await TakeStandardPaymentAsync(service, studentId, repo, 5000);
+        Assert.Equal("0100000002", second.ReceiptNumber);
+        Assert.Equal(5000, second.TotalPaid);
+        Assert.Equal(24750, second.Due);
+    }
+
+    [Fact]
+    public async Task TakePayment_AfterFullPaymentReversed_CanPayFullAmountAgain()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo, 29750);
+        Assert.Equal(0, payment.Due);
+
+        await service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong student"));
+
+        var again = await TakeStandardPaymentAsync(service, studentId, repo, 29750);
+        Assert.Equal("0100000002", again.ReceiptNumber);
+        Assert.Equal(29750, again.TotalPaid);
+        Assert.Equal(0, again.Due);
+    }
+
+    [Fact]
+    public async Task GetStudentDetails_AfterReversal_ShowsReversalAndRestoredDue()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var first = await TakeStandardPaymentAsync(service, studentId, repo, 10000);
+        await TakeStandardPaymentAsync(service, studentId, repo, 5000);
+
+        await service.ReversePaymentAsync(first.Id, new ReversePaymentRequest("wrong student"));
+
+        var details = await service.GetStudentDetailsAsync(studentId);
+        Assert.Equal(5000, details.TotalPaid);
+        Assert.Equal(24750, details.Due);
+        // Both payments still appear — a reversed payment happened,
+        // it is never deleted — but only the live one counts.
+        Assert.Equal(2, details.Payments.Count);
+        Assert.Single(details.Reversals);
+        Assert.Equal(first.Id, details.Reversals[0].PaymentId);
+        Assert.Equal("0100000001", details.Reversals[0].ReceiptNumber);
+        Assert.Equal(10000, details.Reversals[0].Amount);
+        Assert.Equal("wrong student", details.Reversals[0].Reason);
+    }
+
+    [Fact]
+    public async Task ListStudents_AfterReversal_ShowsRestoredDue()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakeStandardPaymentAsync(service, studentId, repo, 10000);
+
+        await service.ReversePaymentAsync(payment.Id, new ReversePaymentRequest("wrong student"));
+
+        var list = await service.ListStudentsAsync(null);
+        var row = Assert.Single(list);
+        Assert.Equal(0, row.TotalPaid);
+        Assert.Equal(29750, row.Due);
+    }
+
     /// <summary>
     /// Fake per-student lock for service tests. By default it really
     /// serializes (one gate for all students — stricter than the
@@ -848,8 +1112,20 @@ public sealed class StudentServiceTests
         private readonly List<Domain.Programs.Program> _programs = [];
         private readonly List<Student> _students = [];
         private readonly List<Payment> _payments = [];
+        private readonly List<Reversal> _reversals = [];
         private readonly Dictionary<Guid, ReceiptCounter> _counters = [];
         private readonly object _paymentGate = new();
+
+        /// <summary>
+        /// What a student has actually paid: the sum of their
+        /// payments minus the amounts of their reversed payments —
+        /// the same rule the real repository enforces.
+        /// </summary>
+        private int TotalPaidFor(Guid studentId) =>
+            _payments.Where(p => p.StudentId == studentId).Sum(p => p.Amount)
+            - _reversals
+                .Where(r => _payments.Any(p => p.Id == r.PaymentId && p.StudentId == studentId))
+                .Sum(r => r.Amount);
 
         public Guid BranchId => _branches[0].Id;
 
@@ -882,7 +1158,8 @@ public sealed class StudentServiceTests
         /// In-memory mirror of the real list query: name match is
         /// case-insensitive and partial, mobile match ignores spaces
         /// and hyphens in the term; ordered by name, then id.
-        /// Total paid is the sum of the student's payments.
+        /// Total paid is the sum of the student's payments minus
+        /// its reversed amounts.
         /// </summary>
         public Task<IReadOnlyList<StudentListRow>> ListAsync(string? search, CancellationToken cancellationToken)
         {
@@ -905,7 +1182,7 @@ public sealed class StudentServiceTests
                     s,
                     _branches.First(b => b.Id == s.BranchId).Name,
                     _programs.First(p => p.Id == s.ProgramId).Name,
-                    _payments.Where(p => p.StudentId == s.Id).Sum(p => p.Amount)))
+                    TotalPaidFor(s.Id)))
                 .ToList();
             return Task.FromResult<IReadOnlyList<StudentListRow>>(rows);
         }
@@ -923,7 +1200,7 @@ public sealed class StudentServiceTests
             {
                 var student = _students.FirstOrDefault(s => s.Id == studentId)
                     ?? throw new StudentNotFoundException(studentId);
-                var totalPaid = _payments.Where(p => p.StudentId == studentId).Sum(p => p.Amount);
+                var totalPaid = TotalPaidFor(studentId);
                 var due = student.TotalPayable - totalPaid;
                 if (amount > due)
                 {
@@ -966,6 +1243,47 @@ public sealed class StudentServiceTests
                 .Where(p => p.StudentId == studentId)
                 .OrderBy(p => p.ReceivedAtUtc)
                 .ThenBy(p => p.ReceiptNumber)
+                .ToList());
+
+        public Task<Payment?> GetPaymentAsync(Guid paymentId, CancellationToken cancellationToken) =>
+            Task.FromResult(_payments.FirstOrDefault(p => p.Id == paymentId));
+
+        /// <summary>
+        /// In-memory mirror of the real reversal transaction: the
+        /// already-reversed check and the insert are one atomic
+        /// step under a lock, so two concurrent reversals of the
+        /// same payment can never both succeed — exactly the rule
+        /// the real serializable transaction enforces. The reversed
+        /// amount stops counting towards the total paid, and the
+        /// receipt counter is not touched, so the next payment
+        /// takes the next sequence number.
+        /// </summary>
+        public Task<ReversalResult> ReversePaymentAsync(Guid paymentId, string reason, CancellationToken cancellationToken)
+        {
+            lock (_paymentGate)
+            {
+                var payment = _payments.FirstOrDefault(p => p.Id == paymentId)
+                    ?? throw new PaymentNotFoundException(paymentId);
+                if (_reversals.Any(r => r.PaymentId == paymentId))
+                {
+                    throw new PaymentAlreadyReversedException(paymentId, payment.ReceiptNumber);
+                }
+
+                var student = _students.First(s => s.Id == payment.StudentId);
+                var reversal = Reversal.Create(payment, reason, DateTimeOffset.UtcNow);
+                _reversals.Add(reversal);
+                var totalPaid = TotalPaidFor(payment.StudentId);
+                var due = student.TotalPayable - totalPaid;
+                var branchName = _branches.First(b => b.Id == payment.BranchId).Name;
+                return Task.FromResult(new ReversalResult(reversal, payment.StudentId, branchName, totalPaid, due));
+            }
+        }
+
+        public Task<IReadOnlyList<Reversal>> ListReversalsAsync(Guid studentId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Reversal>>(_reversals
+                .Where(r => _payments.Any(p => p.Id == r.PaymentId && p.StudentId == studentId))
+                .OrderBy(r => r.ReversedAtUtc)
+                .ThenBy(r => r.ReceiptNumber)
                 .ToList());
     }
 }

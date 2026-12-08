@@ -29,7 +29,7 @@ public sealed record EnrolledCourseResponse(Guid CourseId, string CourseName, in
 /// One row of the student list (GET /students, M5): an enrolment
 /// with its program and branch names, total payable, total paid and
 /// due. <see cref="TotalPaid"/> is the sum of the student's
-/// payments (all of them count until reversals arrive in M8) and
+/// payments minus the amounts of its reversed payments (M8) and
 /// <see cref="Due"/> is total payable minus total paid.
 /// </summary>
 public sealed record StudentListItemResponse(
@@ -87,8 +87,8 @@ public sealed record StudentReversalResponse(Guid Id, Guid PaymentId, string Rec
 /// /students/{studentId}, M6): the enrolment snapshot (course-wise
 /// fee, discount and payable), totals, total paid and due, and every
 /// payment and reversal for the student. <see cref="TotalPaid"/> is
-/// the sum of the student's payments (all of them count until
-/// reversals arrive in M8) and <see cref="Due"/> is total payable
+/// the sum of the student's payments minus the amounts of its
+/// reversed payments (M8) and <see cref="Due"/> is total payable
 /// minus total paid.
 /// </summary>
 public sealed record StudentDetailsResponse(
@@ -114,7 +114,8 @@ public sealed record StudentDetailsResponse(
         Student student,
         string branchName,
         string programName,
-        IReadOnlyList<Payment> payments) =>
+        IReadOnlyList<Payment> payments,
+        IReadOnlyList<Reversal> reversals) =>
         new(
             student.Id,
             student.Name,
@@ -127,8 +128,8 @@ public sealed record StudentDetailsResponse(
             student.TotalFee,
             student.TotalDiscount,
             student.TotalPayable,
-            TotalPaid: payments.Sum(p => p.Amount),
-            Due: student.TotalPayable - payments.Sum(p => p.Amount),
+            TotalPaid: payments.Sum(p => p.Amount) - reversals.Sum(r => r.Amount),
+            Due: student.TotalPayable - (payments.Sum(p => p.Amount) - reversals.Sum(r => r.Amount)),
             student.Courses
                 .OrderBy(c => c.Position)
                 .Select(EnrolledCourseResponse.From)
@@ -136,7 +137,9 @@ public sealed record StudentDetailsResponse(
             payments
                 .Select(p => new StudentPaymentResponse(p.Id, p.ReceiptNumber, p.Amount, p.ReceivedAtUtc))
                 .ToList(),
-            Reversals: [],
+            reversals
+                .Select(r => new StudentReversalResponse(r.Id, r.PaymentId, r.ReceiptNumber, r.Amount, r.Reason, r.ReversedAtUtc))
+                .ToList(),
             student.CreatedAtUtc);
 }
 

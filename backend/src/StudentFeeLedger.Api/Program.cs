@@ -17,6 +17,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "student-f
 app.MapBranchEndpoints();
 app.MapProgramEndpoints();
 app.MapStudentEndpoints();
+app.MapPaymentEndpoints();
 
 app.Run();
 

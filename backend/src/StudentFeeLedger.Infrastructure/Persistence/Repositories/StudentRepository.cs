@@ -105,12 +105,13 @@ public sealed class StudentRepository : IStudentRepository
             return rows;
         }
 
-        // Total paid per student, in one grouped query (all of a
-        // student's payments count until reversals arrive in M8).
-        // A separate query instead of a correlated subquery in the
-        // projection: the grouped sum translates identically on
-        // PostgreSQL and on the SQLite test double, and the list is
-        // small.
+        // Total paid per student, in one grouped query: the sum of
+        // a student's payments minus the amounts of its reversed
+        // payments (a reversed payment happened, but its money no
+        // longer counts). A separate query instead of a correlated
+        // subquery in the projection: the grouped sums translate
+        // identically on PostgreSQL and on the SQLite test double,
+        // and the list is small.
         var studentIds = rows.Select(r => r.Student.Id).ToList();
         var paidByStudent = await _db.Payments
             .AsNoTracking()
@@ -118,11 +119,21 @@ public sealed class StudentRepository : IStudentRepository
             .GroupBy(p => p.StudentId)
             .Select(g => new { StudentId = g.Key, TotalPaid = g.Sum(p => p.Amount) })
             .ToDictionaryAsync(x => x.StudentId, x => x.TotalPaid, cancellationToken);
+        var reversedByStudent = await _db.Reversals
+            .AsNoTracking()
+            .Join(_db.Payments, r => r.PaymentId, p => p.Id, (r, p) => new { r.Amount, p.StudentId })
+            .Where(x => studentIds.Contains(x.StudentId))
+            .GroupBy(x => x.StudentId)
+            .Select(g => new { StudentId = g.Key, Reversed = g.Sum(x => x.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.Reversed, cancellationToken);
 
         return rows
-            .Select(r => paidByStudent.TryGetValue(r.Student.Id, out var totalPaid)
-                ? r with { TotalPaid = totalPaid }
-                : r)
+            .Select(r =>
+            {
+                var paid = paidByStudent.TryGetValue(r.Student.Id, out var totalPaid) ? totalPaid : 0;
+                var reversed = reversedByStudent.TryGetValue(r.Student.Id, out var reversedAmount) ? reversedAmount : 0;
+                return r with { TotalPaid = paid - reversed };
+            })
             .ToList();
     }
 
@@ -166,9 +177,7 @@ public sealed class StudentRepository : IStudentRepository
                 throw new StudentNotFoundException(studentId);
             }
 
-            var totalPaid = await _db.Payments
-                .Where(p => p.StudentId == studentId)
-                .SumAsync(p => p.Amount, cancellationToken);
+            var totalPaid = await NonReversedTotalPaidAsync(studentId, cancellationToken);
             var due = student.TotalPayable - totalPaid;
             if (amount > due)
             {
@@ -228,6 +237,162 @@ public sealed class StudentRepository : IStudentRepository
             await transaction.RollbackAsync(cancellationToken);
             throw;
         }
+    }
+
+    public async Task<Payment?> GetPaymentAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        return await _db.Payments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reverses a payment (POST /payments/{paymentId}/reversal,
+    /// M8). The whole operation is one serializable transaction,
+    /// and it is the single source of truth for correctness:
+    ///
+    /// 1. The payment must exist (404), and must not already be
+    ///    reversed (409) — the check and the insert are in the same
+    ///    transaction, so two reversals of the same payment can
+    ///    never both succeed.
+    /// 2. The reversal row snapshots the payment's branch, receipt
+    ///    number and amount, with the cashier's reason and the
+    ///    reversal time. The payment row itself is never touched:
+    ///    payments are never edited or deleted, only reversed.
+    /// 3. The student's totals after the reversal are computed from
+    ///    the live non-reversed total paid, minus this payment's
+    ///    amount — the due goes back up by exactly the reversed
+    ///    amount. The receipt counter is not touched: the reversed
+    ///    receipt number is never reused, and the next payment
+    ///    simply takes the next sequence number.
+    ///
+    /// Serializable isolation also means that if two reversals of
+    /// the same payment race, the second transaction is rejected —
+    /// the API endpoint turns that into a 409 ("already reversed"
+    /// when the winner's row is now visible, "in progress"
+    /// otherwise), never into a second reversal.
+    /// </summary>
+    public async Task<ReversalResult> ReversePaymentAsync(Guid paymentId, string reason, CancellationToken cancellationToken)
+    {
+        Payment? payment = null;
+        await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            payment = await _db.Payments
+                .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+            if (payment is null)
+            {
+                throw new PaymentNotFoundException(paymentId);
+            }
+
+            var alreadyReversed = await _db.Reversals
+                .AnyAsync(r => r.PaymentId == paymentId, cancellationToken);
+            if (alreadyReversed)
+            {
+                throw new PaymentAlreadyReversedException(paymentId, payment.ReceiptNumber);
+            }
+
+            var student = await _db.Students
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == payment.StudentId, cancellationToken);
+            if (student is null)
+            {
+                // Unreachable in practice: the payment's student
+                // foreign key is delete-restricted, so the student
+                // always exists. Defensive, like the branch lookup
+                // in the details query.
+                throw new StudentNotFoundException(payment.StudentId);
+            }
+
+            var reversal = Reversal.Create(payment, reason, DateTimeOffset.UtcNow);
+            _db.Reversals.Add(reversal);
+
+            // The reversal row is added but not yet saved, so the
+            // live total still counts this payment: subtract it
+            // here to get the totals after the reversal.
+            var totalPaid = await NonReversedTotalPaidAsync(payment.StudentId, cancellationToken) - payment.Amount;
+            var due = student.TotalPayable - totalPaid;
+
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+
+            var branch = await _db.Branches
+                .AsNoTracking()
+                .FirstOrDefaultAsync(b => b.Id == payment.BranchId, cancellationToken);
+            return new ReversalResult(reversal, payment.StudentId, branch?.Name ?? string.Empty, totalPaid, due);
+        }
+        catch (DbUpdateException)
+        {
+            // The transaction could not commit: a serialization
+            // conflict (two reversals of the same payment raced
+            // past the lock) or a unique-index collision on
+            // PaymentId. Either way no second reversal was written.
+            // Re-check after the rollback: if a reversal row is now
+            // visible, the other reversal won and this one is
+            // "already reversed"; otherwise the cashier retries.
+            await transaction.RollbackAsync(cancellationToken);
+            var nowReversed = payment is not null
+                && await _db.Reversals.AnyAsync(r => r.PaymentId == paymentId, cancellationToken);
+            if (nowReversed)
+            {
+                throw new PaymentAlreadyReversedException(paymentId, payment!.ReceiptNumber);
+            }
+
+            throw new StudentOperationInProgressException(payment?.StudentId ?? Guid.Empty);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// All reversals for one student, oldest first (by reversal
+    /// time, then receipt number). A reversal belongs to the
+    /// student through its payment. Ordered in memory after a plain
+    /// read: SQLite, the test double, cannot translate ORDER BY on
+    /// DateTimeOffset (same reason the payments list orders in
+    /// memory); one student's reversals are few, so the in-memory
+    /// sort is cheap and behaves identically on PostgreSQL.
+    /// </summary>
+    public async Task<IReadOnlyList<Reversal>> ListReversalsAsync(Guid studentId, CancellationToken cancellationToken)
+    {
+        var paymentIds = await _db.Payments
+            .AsNoTracking()
+            .Where(p => p.StudentId == studentId)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+        if (paymentIds.Count == 0)
+        {
+            return [];
+        }
+
+        var reversals = await _db.Reversals
+            .AsNoTracking()
+            .Where(r => paymentIds.Contains(r.PaymentId))
+            .ToListAsync(cancellationToken);
+        return reversals
+            .OrderBy(r => r.ReversedAtUtc)
+            .ThenBy(r => r.ReceiptNumber)
+            .ToList();
+    }
+
+    /// <summary>
+    /// What a student has actually paid: the sum of their payments
+    /// minus the amounts of their reversed payments. A reversed
+    /// payment happened, but its money no longer counts.
+    /// </summary>
+    private async Task<int> NonReversedTotalPaidAsync(Guid studentId, CancellationToken cancellationToken)
+    {
+        var paid = await _db.Payments
+            .Where(p => p.StudentId == studentId)
+            .SumAsync(p => p.Amount, cancellationToken);
+        var reversed = await _db.Reversals
+            .Join(_db.Payments, r => r.PaymentId, p => p.Id, (r, p) => new { r.Amount, p.StudentId })
+            .Where(x => x.StudentId == studentId)
+            .SumAsync(x => x.Amount, cancellationToken);
+        return paid - reversed;
     }
 
     /// <summary>

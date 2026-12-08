@@ -31,6 +31,8 @@ public sealed class LedgerDbContext : DbContext
 
     public DbSet<Payment> Payments => Set<Payment>();
 
+    public DbSet<Reversal> Reversals => Set<Reversal>();
+
     public DbSet<ReceiptCounter> ReceiptCounters => Set<ReceiptCounter>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -41,6 +43,7 @@ public sealed class LedgerDbContext : DbContext
         modelBuilder.ApplyConfiguration(new StudentConfiguration());
         modelBuilder.ApplyConfiguration(new StudentCourseConfiguration());
         modelBuilder.ApplyConfiguration(new PaymentConfiguration());
+        modelBuilder.ApplyConfiguration(new ReversalConfiguration());
         modelBuilder.ApplyConfiguration(new ReceiptCounterConfiguration());
         base.OnModelCreating(modelBuilder);
     }
