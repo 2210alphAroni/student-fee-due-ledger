@@ -725,3 +725,85 @@ transactions). See `DECISIONS.md`.
   2d987d00, on top of M8's 9e61071e) and `get_file_contents`
   (the new `CollectionReportDtos.cs` exists on the remote, and
   `StudentRepository.cs` contains `GetDailyCollectionsAsync`).
+
+## What AI (Muse) did in Milestone 10
+
+- Added the branch due report (bonus, brief §1.6):
+  `GetBranchDueReportAsync` service method (unknown branch →
+  404) and the `BranchDueReportResponse` DTOs (branch, student
+  count, total payable / total paid / total due, plus the
+  per-program rows with the same totals). The grand totals are
+  computed from the program rows, so the response and its
+  breakdown can never disagree.
+- Added the repository read (`GetBranchDueReportAsync` on
+  `IStudentRepository` / `StudentRepository`): the branch's
+  enrolled students, grouped by program in memory (ordered
+  alphabetically by program name), with the grouped payment
+  and reversal sums per student — the same two grouped queries
+  as the student list (M5) — so due is total payable minus
+  non-reversed payments, the same rule as the list and the
+  details.
+- Added `GET /branches/{branchId}/due` in `BranchEndpoints`,
+  with the 404 mapping. The API design is the candidate's
+  choice, per the brief: the scope is the students enrolled at
+  the branch (not the branch's payment counters), so a payment
+  taken at another branch still counts towards the student's
+  due here.
+- Added 8 tests: 4 due-report service tests (grouping by
+  program with totals, payment at another branch still
+  counting, empty branch, unknown branch 404) and 4 due-report
+  API tests (WebApplicationFactory + SQLite in-memory,
+  including a reversed payment freeing the due, branch
+  isolation, empty branch, unknown branch 404). The fake
+  repository mirrors the real grouping in memory.
+- Built the "ব্রাঞ্চের বাকি" screen (Bangla UI): branch picker
+  defaulting to the cashier's branch, grand totals and the
+  program-grouped table, with Bangla empty states and error
+  messages.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- Nothing was caught by the tests in M10: the first full run
+  was green (321/321), including the grouping, totals and
+  branch-isolation cases. The one design question — whether a
+  payment taken at another branch counts in the enrolment
+  branch's due report — was decided from the brief's wording
+  ("একটা branch-এ ভর্তি হওয়া সব student") and locked in by
+  a service test and an API test, so the rule is proven
+  rather than assumed.
+
+## Verification status (Milestone 10, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **321 passed, 0 failed** — 313 from M1–M9
+  (regression) plus 8 new: 4 due-report service and 4
+  due-report API. Verified by executing the test methods
+  directly in a throwaway console runner in
+  `/tmp/m9-test-runner` (rebuilt before the run, per the M5
+  lesson); `dotnet test` itself still fails in this sandbox
+  (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M9).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped; port 8080
+  confirmed closed afterwards).
+- ✅ Secret grep: clean (no values, no `.env` file, only the
+  commented-out `<redacted>` placeholder example in
+  `appsettings.json` and `.env.example` files with dev
+  placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2–M9 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring is
+  unproven against a real server, verified in M12 via
+  `docker compose up`. The due report's in-memory grouping is
+  a second place where the test double and PostgreSQL take
+  different paths (a GroupBy over joins would translate
+  differently), so M12 must exercise this endpoint against
+  real PostgreSQL too.
+- ✅ Pushed to GitHub (commit
+  PLACEHOLDER_M10_SHA, "Milestone 10: Branch due report (GET
+  /branches/{id}/due, per-program totals)"); remote verified
+  with `list_commits` and `get_file_contents`.

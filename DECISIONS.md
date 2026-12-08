@@ -778,3 +778,66 @@ audit (M12) must still exercise the API once against real
 PostgreSQL via `docker compose up` — including this endpoint,
 because the in-memory window is the one place where the test
 double and PostgreSQL take different paths.
+
+## M10 — Branch due report (bonus, brief §1.6)
+
+### API design: GET /branches/{branchId}/due, enrolled students grouped by program
+
+The brief leaves the API design to the candidate: "Branch-এর due
+report: একটা branch-এ ভর্তি হওয়া সব student-এর মোট due, program
+অনুযায়ী ভাগ করে। API আপনি নিজে design করবেন।" The chosen
+design is `GET /branches/{branchId}/due`, returning the branch,
+the number of enrolled students, total payable / total paid /
+total due, and one row per program (program id and name,
+student count, total payable, total paid, total due). The
+grand totals are computed from the program rows in the response
+DTO, so the totals and the breakdown can never disagree.
+Unknown branch → 404; there is no date parameter — the due is a
+current balance, not a day's activity.
+
+### Scope is the enrolment branch, not the payment branch
+
+The report covers the students enrolled at the branch
+(`Student.BranchId`), grouped by program — the brief's wording
+is "একটা branch-এ ভর্তি হওয়া সব student". A payment taken at
+another branch's counter still counts towards the student's due
+here: the due belongs to the enrolment, and the enrolment
+belongs to this branch. The daily collection report (M9) is the
+opposite — it follows the payment's branch — because it reports
+a counter's cash, while this report reports a branch's
+outstanding fees. The distinction is locked in by a service
+test and an API test, so the rule is proven rather than assumed.
+
+### Due is the same rule as the list and the details
+
+Due is total payable (from the enrolment snapshot) minus
+non-reversed payments — the same rule as the student list (M5)
+and the details (M6). The repository reuses the list's two
+grouped queries (payments per student, reversed amounts per
+student) and groups in memory, so the three places that compute
+due can never disagree. A reversed payment frees the due again
+(M8), which the tests prove.
+
+### Grouping in memory, programs ordered alphabetically
+
+The repository reads one branch's students (plain read), the
+grouped payment/reversal sums, and the program names, then
+groups by program in memory and orders the programs
+alphabetically by name (like `GET /programs`). A `GroupBy` over
+joins would translate differently on the SQLite test double
+than on PostgreSQL — the same family as the M9 in-memory
+window — and one branch's students are few, so the in-memory
+grouping is cheap and behaves identically on both providers. A
+program with no enrolments at this branch does not appear.
+M12 must exercise this endpoint against real PostgreSQL, like
+the M9 report.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M9: no PostgreSQL server exists in this sandbox, so
+the API tests boot the real API through `WebApplicationFactory`
+and swap the Npgsql `DbContext` for SQLite in-memory. The final
+audit (M12) must still exercise the API once against real
+PostgreSQL via `docker compose up` — including this endpoint,
+because the in-memory grouping is a second place where the
+test double and PostgreSQL take different paths.

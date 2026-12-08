@@ -138,6 +138,24 @@ public interface IStudentRepository
         DateTimeOffset dayStartUtc,
         DateTimeOffset dayEndUtc,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One branch's due report (M10 — bonus, brief §1.6): every
+    /// student enrolled at this branch, grouped by program. Each
+    /// program row carries the number of enrolments in that
+    /// program at this branch, the summed total payable (from the
+    /// enrolment snapshots), the summed total paid (payments
+    /// minus reversed amounts, M8) and the summed due. Programs
+    /// are ordered alphabetically by name; a program with no
+    /// enrolments at this branch does not appear. A payment taken
+    /// at another branch still counts towards the student's due
+    /// here: the due belongs to the enrolment, and the enrolment
+    /// belongs to this branch (the brief groups the branch's
+    /// enrolled students, not the branch's counters).
+    /// </summary>
+    Task<BranchDueReport> GetBranchDueReportAsync(
+        Guid branchId,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -195,3 +213,20 @@ public sealed record CollectionReversalRow(
     int Amount,
     string Reason,
     DateTimeOffset ReversedAtUtc);
+
+/// <summary>
+/// One branch's due report (M10): the per-program rows for the
+/// branch's enrolled students. The totals are computed from the
+/// rows by the response DTO, so the rows and the totals can never
+/// disagree.
+/// </summary>
+public sealed record BranchDueReport(IReadOnlyList<DueReportProgramRow> Programs);
+
+/// <summary>One program inside a branch due report.</summary>
+public sealed record DueReportProgramRow(
+    Guid ProgramId,
+    string ProgramName,
+    int StudentCount,
+    int TotalPayable,
+    int TotalPaid,
+    int TotalDue);

@@ -84,7 +84,8 @@ and API tests (5 new tests, 199 in total). M7 adds payment domain,
 service and API tests (56 new tests, 255 in total). M8 adds reversal
 domain, service and API tests (31 new tests, 286 in total). M9 adds
 daily-collection-report service and API tests (27 new tests, 313 in
-total). No
+total). M10 adds branch-due-report service and API tests (8 new
+tests, 321 in total). No
 PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
@@ -114,6 +115,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 9 | `POST /students/{studentId}/payments` | Take a payment | ✅ M7 |
 | 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | ✅ M8 |
 | 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | ✅ M9 |
+| B1 | `GET /branches/{branchId}/due` | Branch due report, grouped by program (bonus) | ✅ M10 |
 
 ## Milestones
 
@@ -178,7 +180,15 @@ feature at a time (never the whole project at once).
   original payment's branch; "day" is the Asia/Dhaka calendar
   day, so a later reversal never changes an earlier day's report.
   Unknown branch → 404; missing or malformed date → 400.
-- **M10 — Branch due report** (bonus): total due per branch, grouped by program.
+- **M10 — Branch due report** (bonus, done):
+  `GET /branches/{id}/due` + "ব্রাঞ্চের বাকি" screen (branch
+  picker, grand totals and the program-grouped table). All
+  students enrolled at the branch, grouped by program — per
+  program the student count, total payable, total paid and
+  total due. A payment taken at another branch still counts
+  towards the student's due here, because the due belongs to
+  the enrolment; a reversed payment frees the due again.
+  Unknown branch → 404.
 - **M11 — Load test** (bonus): load-test script + results.
 - **M12 — Final audit**: dependency audit, security review, docs, submission.
 

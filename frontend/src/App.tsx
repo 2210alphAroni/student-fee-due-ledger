@@ -199,6 +199,29 @@ type CollectionReport = {
   reversals: CollectionReversalItem[]
 }
 
+// Branch due report (GET /branches/{id}/due, M10 — bonus,
+// brief §1.6): the students enrolled at one branch, grouped by
+// program — per program the number of enrolled students, total
+// payable, total paid and total due, plus the branch's totals.
+type DueReportProgramItem = {
+  programId: string
+  programName: string
+  studentCount: number
+  totalPayable: number
+  totalPaid: number
+  totalDue: number
+}
+
+type DueReport = {
+  branchId: string
+  branchName: string
+  studentCount: number
+  totalPayable: number
+  totalPaid: number
+  totalDue: number
+  programs: DueReportProgramItem[]
+}
+
 function apiErrorMessage(data: ApiError | null): string {
   if (data?.errors) {
     const first = Object.values(data.errors).flat()[0]
@@ -292,6 +315,15 @@ function App() {
   const [report, setReport] = useState<CollectionReport | null>(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [reportError, setReportError] = useState<string | null>(null)
+
+  // Branch due report (M10 — bonus): the branch's enrolled
+  // students grouped by program. The branch defaults to the
+  // cashier's branch picked at the top of the page, but any
+  // branch can be picked here.
+  const [dueBranchId, setDueBranchId] = useState('')
+  const [dueReport, setDueReport] = useState<DueReport | null>(null)
+  const [dueLoading, setDueLoading] = useState(false)
+  const [dueError, setDueError] = useState<string | null>(null)
 
   const loadDetails = useCallback(
     async (studentId: string) => {
@@ -454,6 +486,33 @@ function App() {
       setReportError('দিনের হিসাব আনতে পারিনি। সার্ভার চলছে কি না দেখুন।')
     } finally {
       setReportLoading(false)
+    }
+  }
+
+  async function loadDueReport() {
+    if (!apiUrl) {
+      setDueError('Backend-এর ঠিকানা (VITE_API_URL) দেওয়া হয়নি।')
+      return
+    }
+    const branchId = dueBranchId || selectedBranchId
+    if (!branchId) {
+      setDueError('আগে ব্রাঞ্চ বাছুন।')
+      return
+    }
+    setDueLoading(true)
+    setDueError(null)
+    try {
+      const res = await fetch(`${apiUrl}/branches/${branchId}/due`)
+      if (res.status === 404) {
+        setDueError('এই শাখা পাওয়া যায়নি।')
+        return
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      setDueReport((await res.json()) as DueReport)
+    } catch {
+      setDueError('বাকির হিসাব আনতে পারিনি। সার্ভার চলছে কি না দেখুন।')
+    } finally {
+      setDueLoading(false)
     }
   }
 
@@ -1615,8 +1674,81 @@ function App() {
         )}
       </section>
 
+      <section className="setup" aria-label="ব্রাঞ্চের বাকি">
+        <h2>ব্রাঞ্চের বাকি</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void loadDueReport()
+          }}
+        >
+          <label>
+            শাখা
+            <select
+              value={dueBranchId || selectedBranchId}
+              onChange={(e) => setDueBranchId(e.target.value)}
+              disabled={dueLoading}
+            >
+              <option value="">ব্রাঞ্চ বাছুন</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" disabled={dueLoading}>
+            {dueLoading ? 'আনা হচ্ছে…' : 'বাকির হিসাব দেখুন'}
+          </button>
+          {dueError && (
+            <p className="error" role="alert">
+              {dueError}
+            </p>
+          )}
+        </form>
+        {dueReport && (
+          <>
+            <p>
+              {dueReport.branchName} — মোট স্টুডেন্ট:{' '}
+              <strong>{dueReport.studentCount} জন</strong> · মোট payable:{' '}
+              <strong>{dueReport.totalPayable} টাকা</strong> · মোট জমা:{' '}
+              <strong>{dueReport.totalPaid} টাকা</strong> · মোট বাকি:{' '}
+              <strong>{dueReport.totalDue} টাকা</strong>
+            </p>
+
+            {dueReport.programs.length === 0 ? (
+              <p className="note">এই শাখায় কোনো স্টুডেন্ট ভর্তি হয়নি।</p>
+            ) : (
+              <table className="fee-table">
+                <thead>
+                  <tr>
+                    <th>প্রোগ্রাম</th>
+                    <th>স্টুডেন্ট</th>
+                    <th>মোট payable</th>
+                    <th>মোট জমা</th>
+                    <th>মোট বাকি</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dueReport.programs.map((p) => (
+                    <tr key={p.programId}>
+                      <td>{p.programName}</td>
+                      <td>{p.studentCount} জন</td>
+                      <td>{p.totalPayable} টাকা</td>
+                      <td>{p.totalPaid} টাকা</td>
+                      <td>{p.totalDue} টাকা</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </section>
+
       <p className="note">
-        Milestone 9 — daily collection report (payments by receivedAt day, reversals by reversal day, Asia/Dhaka).
+        Milestone 10 — branch due report (enrolled students grouped by program) + daily collection report
+        (payments by receivedAt day, reversals by reversal day, Asia/Dhaka).
       </p>
     </main>
   )

@@ -1278,6 +1278,122 @@ public sealed class StudentServiceTests
         Assert.Single(paymentBranch.Reversals);
     }
 
+    // ---- Milestone 10: branch due report (bonus) ----
+
+    /// <summary>Enrols a student in a named program at a named branch, with the given discount, and returns the id.</summary>
+    private static async Task<Guid> EnrollStudentInProgramAsync(
+        FakeStudentRepository repo, StudentService service, string programName, Guid branchId,
+        string name, string mobile, decimal? discountPercent)
+    {
+        var program = await repo.GetProgramByNameAsync(programName);
+        var created = await service.EnrollStudentAsync(new EnrollStudentRequest(
+            name, mobile, branchId, program!.Id,
+            program.Courses.Select(c => c.Id).ToList(), discountPercent));
+        return created.Id;
+    }
+
+    [Fact]
+    public async Task GetBranchDueReport_GroupsByProgram_WithTotals()
+    {
+        var repo = SeededRepository();
+        repo.SeedProgram(Domain.Programs.Program.Create(
+            "Data Science — Spring 2027",
+            [("Python", 10000), ("Statistics", 5000)],
+            DateTimeOffset.UtcNow));
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+
+        // Web Development: Rahim (15% discount → payable 29,750,
+        // pays 10,000) and Karim (no discount → payable 35,000,
+        // pays nothing). Data Science: Ayesha (payable 15,000,
+        // pays 5,000 and then reverses it — the due is back).
+        var rahimId = await EnrollStandardStudentAsync(repo, service);
+        await EnrollStudentNamedAsync(repo, service, "Karim Rahman", "01798765432");
+        var ayeshaId = await EnrollStudentInProgramAsync(
+            repo, service, "Data Science — Spring 2027", repo.BranchId,
+            "Ayesha Siddika", "01755555555", null);
+        await TakeStandardPaymentAsync(service, rahimId, repo, 10000);
+        var ayeshaPayment = await TakeStandardPaymentAsync(service, ayeshaId, repo, 5000);
+        await service.ReversePaymentAsync(ayeshaPayment.Id, new ReversePaymentRequest("wrong student"));
+
+        var report = await service.GetBranchDueReportAsync(repo.BranchId);
+
+        Assert.Equal(repo.BranchId, report.BranchId);
+        Assert.Equal("Dhanmondi", report.BranchName);
+        Assert.Equal(3, report.StudentCount);
+        Assert.Equal(79750, report.TotalPayable);
+        Assert.Equal(10000, report.TotalPaid);
+        Assert.Equal(69750, report.TotalDue);
+        // Programs ordered alphabetically by name.
+        Assert.Equal(2, report.Programs.Count);
+        var dataScience = report.Programs[0];
+        Assert.Equal("Data Science — Spring 2027", dataScience.ProgramName);
+        Assert.Equal(1, dataScience.StudentCount);
+        Assert.Equal(15000, dataScience.TotalPayable);
+        Assert.Equal(0, dataScience.TotalPaid);
+        Assert.Equal(15000, dataScience.TotalDue);
+        var webDevelopment = report.Programs[1];
+        Assert.Equal("Web Development — Spring 2027", webDevelopment.ProgramName);
+        Assert.Equal(2, webDevelopment.StudentCount);
+        Assert.Equal(64750, webDevelopment.TotalPayable);
+        Assert.Equal(10000, webDevelopment.TotalPaid);
+        Assert.Equal(54750, webDevelopment.TotalDue);
+    }
+
+    [Fact]
+    public async Task GetBranchDueReport_PaymentAtOtherBranch_StillCounts()
+    {
+        var repo = SeededRepository();
+        repo.SeedBranch(Branch.Create(2, "Mirpur", DateTimeOffset.UtcNow));
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // Enrolled at Dhanmondi, but paid at the Mirpur counter:
+        // the due belongs to the enrolment, so the Dhanmondi
+        // report still shows the money as paid.
+        await TakePaymentOnAsync(service, studentId, repo.MirpurBranchId, 10000, Dhaka(2026, 12, 1, 10, 0));
+
+        var report = await service.GetBranchDueReportAsync(repo.BranchId);
+        Assert.Equal(1, report.StudentCount);
+        Assert.Equal(29750, report.TotalPayable);
+        Assert.Equal(10000, report.TotalPaid);
+        Assert.Equal(19750, report.TotalDue);
+        Assert.Single(report.Programs);
+
+        // Mirpur has no enrolments of its own, so its report is empty.
+        var mirpur = await service.GetBranchDueReportAsync(repo.MirpurBranchId);
+        Assert.Equal(0, mirpur.StudentCount);
+        Assert.Equal(0, mirpur.TotalPayable);
+        Assert.Equal(0, mirpur.TotalPaid);
+        Assert.Equal(0, mirpur.TotalDue);
+        Assert.Empty(mirpur.Programs);
+    }
+
+    [Fact]
+    public async Task GetBranchDueReport_EmptyBranch_ReturnsZeroTotals()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+
+        var report = await service.GetBranchDueReportAsync(repo.BranchId);
+
+        Assert.Equal(repo.BranchId, report.BranchId);
+        Assert.Equal("Dhanmondi", report.BranchName);
+        Assert.Equal(0, report.StudentCount);
+        Assert.Equal(0, report.TotalPayable);
+        Assert.Equal(0, report.TotalPaid);
+        Assert.Equal(0, report.TotalDue);
+        Assert.Empty(report.Programs);
+    }
+
+    [Fact]
+    public async Task GetBranchDueReport_UnknownBranch_ThrowsBranchNotFoundException()
+    {
+        var service = new StudentService(SeededRepository(), new FakeStudentOperationLock());
+
+        await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+            service.GetBranchDueReportAsync(Guid.NewGuid()));
+    }
+
     /// <summary>
     /// Fake per-student lock for service tests. By default it really
     /// serializes (one gate for all students — stricter than the
@@ -1554,6 +1670,36 @@ public sealed class StudentServiceTests
                 })
                 .ToList();
             return Task.FromResult(new DailyCollections(payments, reversals));
+        }
+
+        /// <summary>
+        /// In-memory mirror of the real due-report query: the
+        /// branch's enrolled students, grouped by program (ordered
+        /// by program name), with total paid per student computed
+        /// by the same <see cref="TotalPaidFor"/> helper — a
+        /// payment taken at another branch still counts here,
+        /// because the grouping is by enrolment branch.
+        /// </summary>
+        public Task<BranchDueReport> GetBranchDueReportAsync(Guid branchId, CancellationToken cancellationToken)
+        {
+            var rows = _students
+                .Where(s => s.BranchId == branchId)
+                .GroupBy(s => s.ProgramId)
+                .OrderBy(g => _programs.First(p => p.Id == g.Key).Name)
+                .Select(g =>
+                {
+                    var totalPayable = g.Sum(s => s.TotalPayable);
+                    var totalPaid = g.Sum(s => TotalPaidFor(s.Id));
+                    return new DueReportProgramRow(
+                        g.Key,
+                        _programs.First(p => p.Id == g.Key).Name,
+                        g.Count(),
+                        totalPayable,
+                        totalPaid,
+                        totalPayable - totalPaid);
+                })
+                .ToList();
+            return Task.FromResult(new BranchDueReport(rows));
         }
     }
 }

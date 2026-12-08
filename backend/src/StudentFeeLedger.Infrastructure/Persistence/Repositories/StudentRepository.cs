@@ -445,6 +445,81 @@ public sealed class StudentRepository : IStudentRepository
     }
 
     /// <summary>
+    /// One branch's due report (GET /branches/{branchId}/due,
+    /// M10 — bonus, brief §1.6): the branch's enrolled students,
+    /// grouped by program. Two plain reads (students, then the
+    /// grouped payment and reversal sums, like the student list
+    /// in <see cref="ListAsync"/>) and the grouping in memory:
+    /// a GroupBy over joins would translate differently on the
+    /// SQLite test double than on PostgreSQL, and one branch's
+    /// students are few, so the in-memory grouping is cheap and
+    /// behaves identically on both providers. The due is the
+    /// enrolment snapshot's total payable minus the student's
+    /// non-reversed payments — the same rule as the list and the
+    /// details, so the three can never disagree. A payment taken
+    /// at another branch counts here: the query is by the
+    /// student's enrolment branch, not by the payment branch.
+    /// Programs are ordered alphabetically by name, like GET
+    /// /programs; a program with no enrolments at this branch
+    /// does not appear.
+    /// </summary>
+    public async Task<BranchDueReport> GetBranchDueReportAsync(Guid branchId, CancellationToken cancellationToken)
+    {
+        var students = await _db.Students
+            .AsNoTracking()
+            .Where(s => s.BranchId == branchId)
+            .ToListAsync(cancellationToken);
+        if (students.Count == 0)
+        {
+            return new BranchDueReport([]);
+        }
+
+        var programIds = students.Select(s => s.ProgramId).Distinct().ToList();
+        var programNames = await _db.Programs
+            .AsNoTracking()
+            .Where(p => programIds.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, p => p.Name, cancellationToken);
+
+        var studentIds = students.Select(s => s.Id).ToList();
+        var paidByStudent = await _db.Payments
+            .AsNoTracking()
+            .Where(p => studentIds.Contains(p.StudentId))
+            .GroupBy(p => p.StudentId)
+            .Select(g => new { StudentId = g.Key, TotalPaid = g.Sum(p => p.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.TotalPaid, cancellationToken);
+        var reversedByStudent = await _db.Reversals
+            .AsNoTracking()
+            .Join(_db.Payments, r => r.PaymentId, p => p.Id, (r, p) => new { r.Amount, p.StudentId })
+            .Where(x => studentIds.Contains(x.StudentId))
+            .GroupBy(x => x.StudentId)
+            .Select(g => new { StudentId = g.Key, Reversed = g.Sum(x => x.Amount) })
+            .ToDictionaryAsync(x => x.StudentId, x => x.Reversed, cancellationToken);
+
+        var rows = students
+            .GroupBy(s => s.ProgramId)
+            .OrderBy(g => programNames[g.Key])
+            .Select(g =>
+            {
+                var totalPayable = g.Sum(s => s.TotalPayable);
+                var totalPaid = g.Sum(s =>
+                {
+                    var paid = paidByStudent.TryGetValue(s.Id, out var total) ? total : 0;
+                    var reversed = reversedByStudent.TryGetValue(s.Id, out var reversedAmount) ? reversedAmount : 0;
+                    return paid - reversed;
+                });
+                return new DueReportProgramRow(
+                    g.Key,
+                    programNames[g.Key],
+                    g.Count(),
+                    totalPayable,
+                    totalPaid,
+                    totalPayable - totalPaid);
+            })
+            .ToList();
+        return new BranchDueReport(rows);
+    }
+
+    /// <summary>
     /// What a student has actually paid: the sum of their payments
     /// minus the amounts of their reversed payments. A reversed
     /// payment happened, but its money no longer counts.

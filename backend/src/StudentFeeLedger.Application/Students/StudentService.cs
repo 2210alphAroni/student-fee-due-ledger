@@ -193,6 +193,28 @@ public sealed class StudentService
     }
 
     /// <summary>
+    /// Branch due report (GET /branches/{branchId}/due, M10 —
+    /// bonus, brief §1.6). Unknown branch is a 404. The report
+    /// covers the students enrolled at this branch, grouped by
+    /// program — a payment taken at another branch still counts
+    /// towards the student's due here, because the due belongs
+    /// to the enrolment and the enrolment belongs to this
+    /// branch. Totals come from the repository rows, so the
+    /// response and its breakdown can never disagree.
+    /// </summary>
+    public async Task<BranchDueReportResponse> GetBranchDueReportAsync(Guid branchId, CancellationToken cancellationToken = default)
+    {
+        var branch = await _students.GetBranchAsync(branchId, cancellationToken);
+        if (branch is null)
+        {
+            throw new BranchNotFoundException(branchId);
+        }
+
+        var report = await _students.GetBranchDueReportAsync(branchId, cancellationToken);
+        return BranchDueReportResponse.From(branchId, branch.Name, report);
+    }
+
+    /// <summary>
     /// Reverse a payment (POST /payments/{paymentId}/reversal, M8).
     /// The reason is validated first (400 — the brief requires a
     /// reason). Then the payment is looked up (404 when unknown)
