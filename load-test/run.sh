@@ -2,6 +2,9 @@
 # Run the load test (M11) against the real API, in-process, with a
 # file-based SQLite database. Run from the repo root:
 #   ./load-test/run.sh [--workers 10] [--enrolments 50] [--payments 20] [--reads 200]
+# Or against an already-running API (real stack: PostgreSQL + Redis),
+# e.g. the docker-compose stack or a locally started API on :8080:
+#   ./load-test/run.sh --base-url http://localhost:8080 --results load-test/results-real-stack.json
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.dotnet:$PATH"

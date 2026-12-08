@@ -4,10 +4,9 @@ namespace StudentFeeLedger.Application.Common;
 /// Thrown when a request fails input validation. Carries the field errors
 /// so the Api layer can return a 400 Validation Problem response.
 ///
-/// Shared by the features added from M3 onwards. The Branch feature (M2)
-/// has its own identical type under
-/// <c>StudentFeeLedger.Application.Branches</c>, which stays untouched;
-/// the two are consolidated in the M12 final audit.
+/// Shared by all features. (M12: the Branch feature's own identical
+/// type was consolidated into this one; there is now a single
+/// ValidationException in the codebase.)
 /// </summary>
 public sealed class ValidationException : Exception
 {

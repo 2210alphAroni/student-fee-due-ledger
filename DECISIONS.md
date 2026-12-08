@@ -939,3 +939,170 @@ It adds no dependency to the product — the
 `Microsoft.EntityFrameworkCore.Sqlite` packages are
 test-only references of the driver project, and the product
 itself still has zero AI dependency.
+
+## M12 — Final audit
+
+### Dependency audit: full list, zero AI runtime dependency
+
+Every package the product runs on, inspected in M12 (all
+`.csproj` files and `frontend/package.json`):
+
+| Package | Version | Where | Why |
+|---|---|---|---|
+| Microsoft.EntityFrameworkCore | 8.0.11 | Api, Infrastructure, Tests | ORM, migrations |
+| Microsoft.EntityFrameworkCore.Design | 8.0.11 | Infrastructure | `dotnet ef` tooling support |
+| Npgsql.EntityFrameworkCore.PostgreSQL | 8.0.11 | Infrastructure | PostgreSQL provider |
+| StackExchange.Redis | 2.8.16 | Infrastructure | Redis distributed lock (M7) |
+| Microsoft.Extensions.DependencyInjection.Abstractions | 8.0.2 | Application, Infrastructure | DI contracts |
+| Microsoft.EntityFrameworkCore.Sqlite | 8.0.11 | Tests, load-test driver only | Test double, never in the product |
+| Microsoft.AspNetCore.Mvc.Testing | 8.0.11 | Tests, load-test driver only | WebApplicationFactory |
+| Microsoft.NET.Test.Sdk, xunit, xunit.runner.visualstudio, coverlet.collector | 17.8.0 / 2.5.3 / 6.0.0 | Tests only | Test runner |
+| React, React DOM | 18.3.1 | Frontend | UI (brief: React 18+) |
+| TypeScript, Vite, @vitejs/plugin-react, @types/*, oxlint | ~7.0.2 / ^8.4.0 / ^6.3.0 | Frontend dev only | Build/lint tooling |
+
+No OpenAI/ChatGPT/Claude/Gemini API, no LLM integration, no
+chatbot, no ML model, no vector database, no embedding model,
+no RAG, no AI SDK, no AI cloud service, no AI-powered
+third-party API — in the product or in any dependency. A
+keyword sweep of all source files (`openai|chatgpt|claude|
+gemini|anthropic|llm|embedding|vector|tensorflow|onnx|ml.net`)
+found only false positives ("enrollment" contains "llm").
+There are no background workers and no outbound HTTP calls
+from the product at all — the only `HttpClient` in the repo
+is the load-test driver's own, which calls the API under
+test. External services at runtime: PostgreSQL 16 (source of
+truth) and Redis 7 (coordination only), both from environment
+variables, both replaceable without touching business rules.
+
+### Security review (M12)
+
+- **No committed secrets.** Secret grep over the whole repo
+  and over the full git history: clean. No `.env` file is
+  tracked (git-ignored); only `.env.example` with dev-only
+  placeholders is committed. Connection strings come from
+  environment variables; `appsettings.json` carries localhost
+  dev defaults with no password. The PostgreSQL password used
+  for the M12 real-stack run lived only in the shell, never in
+  a file or a commit.
+- **SQL injection:** the repository uses no raw SQL at all
+  (verified by grep for `FromSqlRaw` / `ExecuteSqlRaw` — the
+  only `ExecuteSqlRawAsync` in the repo is the load-test
+  driver's `PRAGMA journal_mode=WAL`, a fixed string, not
+  user input). All queries are EF Core LINQ, parameterized
+  by the provider.
+- **Input validation:** every endpoint validates its input
+  shape (400 with field errors) before touching the
+  database; money is integer whole taka; discount 0–100 with
+  max 2 decimals; reason required for reversal; `receivedAt`
+  never in the future.
+- **CORS (fixed in M12 — see below).** No authentication is
+  built, per the brief (no login; the cashier picks a branch
+  from a dropdown).
+
+### CORS was missing — the one real gap the audit found
+
+`Program.cs` had no CORS configuration at all, and the
+frontend calls the API directly from the Vite dev server
+(`http://localhost:5173` → `http://localhost:8080`). In a
+browser that cross-origin fetch is blocked without an
+`Access-Control-Allow-Origin` header — so no screen could
+work against a separately running API, which breaks the
+brief's "all work must be possible through UI" rule. (The
+API tests never caught it: `WebApplicationFactory` runs
+in-process, so there is no cross-origin request to block.)
+Fixed in M12: a `Frontend` CORS policy in `Program.cs`,
+origins from `App:FrontendOrigins` (comma-separated,
+default `http://localhost:5173,http://localhost:4173`),
+`AllowAnyHeader`/`AllowAnyMethod`, `app.UseCors` before the
+endpoints. Verified against the real stack: a preflight from
+`http://localhost:5173` returns 204 with
+`Access-Control-Allow-Origin: http://localhost:5173`, an
+actual GET carries the header, and an unknown origin gets
+no header.
+
+### ValidationException consolidated (M12)
+
+The duplicated `ValidationException` (M2 `Application.
+Branches` vs M3 `Application.Common`) is now one type:
+the Branches copy is deleted, `BranchService`,
+`BranchEndpoints` and `BranchServiceTests` use the shared
+`Application.Common.ValidationException`. The two types were
+byte-identical, so the consolidation is a pure deletion plus
+`using` changes — the full suite (321 tests) still passes,
+including the branch validation tests. No behaviour changed.
+
+### Real-stack verification (M12) — the deferred item, now done
+
+No Docker exists in this sandbox, so PostgreSQL 16 and
+Redis 7 were installed with apt instead (the same versions
+`docker-compose.yml` uses). Both servers were started, a
+`ledger` role/database created, and the API run against them:
+
+- **Migrations:** all 5 hand-written migrations applied
+  cleanly to real PostgreSQL 16 with `Database.Migrate()`
+  (throwaway runner in `/tmp`, not part of the repo) — the
+  first proof the migrations are valid PostgreSQL, not just
+  SQLite.
+- **Functional checks:** 36 checks against the live API,
+  all passing — CORS preflight/actual/reject, discount
+  rounding 87.5 → 88, fee snapshot after a fee change,
+  receipt `0100000001` then `0100000002` after a reversal
+  (never reused), 422 overpayment, 400 future `receivedAt`,
+  reversal once only (second → 409), due restored to 612,
+  collection report (collected 300, reversed 200, net 100),
+  due report totals, search by name/mobile, 404s, malformed
+  and missing date → 400.
+- **Multi-instance concurrency (the brief's hardest rule,
+  proven for real):** two API instances (`:8080` + `:8081`)
+  against the same PostgreSQL + Redis, 20 parallel payments
+  of 1000 against one student's due of 10000, split across
+  both instances — exactly 10 succeeded, 10 rejected with
+  422, receipts `0100000003`–`0100000012` (continuing the
+  branch sequence from the earlier checks — no gaps, no
+  duplicates), final totalPaid 10000, due 0. Parallel
+  double-reversal across the two instances: exactly one
+  201, one 409.
+- **Load test on the real stack:** the driver gained a
+  `--base-url` mode in M12 (same seed, scenarios and
+  checks; only the transport/database differ) and was run
+  against the live API: enrolments 471.9 req/s, payments
+  28.9 req/s (10 succeeded + 10 × 422, receipts
+  `0300000001`–`0300000010`, due 0), reads 202.4 req/s.
+  Full numbers in `load-test/results-real-stack.json` and
+  the README. The in-process SQLite driver was re-run after
+  the change and still passes, so the new mode did not
+  break the old one.
+- **What is still not proven:** the `docker compose up`
+  path itself was not run (no Docker in this sandbox) —
+  the compose file is unchanged and uses the same images
+  verified locally (postgres:16-alpine, redis:7-alpine),
+  but a reviewer should still run `docker compose up
+  --build` once on their own machine. The numbers above
+  are from this VM (4 vCPU, shared), not a benchmark.
+
+### Requirements re-check (M12, against the brief §1.3–§1.6)
+
+All 11 API endpoints implemented and verified live; both
+bonuses done. Tricky rules, each proven by test and (in M12)
+live: whole-taka money; discount 0–100, max 2 decimals,
+87.5 → 88; fee change never touches enrolled students;
+due = payable − non-reversed payments; overpayment → 422
+even under concurrency; 10-digit branch-identifiable
+receipts, sequential, no gaps, no duplicates, even on
+failed payments; payment never edited/deleted, reversed
+at most once (second → 409), receipt never reused;
+payment counts on its `receivedAt` day, reversal on its
+reversal day in the original payment's branch, "day" =
+Asia/Dhaka; `receivedAt` never in the future; concurrent
+operations on the same student serialized (Redis lock +
+serializable transaction, two-instance proof in M12);
+no login, branch dropdown at the top of the page; all work
+through the UI (CORS fixed in M12); double-click guards on
+Take payment and Reverse (button disabled while saving,
+server serializes anyway); all dates/times shown in
+Asia/Dhaka; errors in user-friendly Bangla, no blank pages.
+Backend on `http://localhost:8080`; PostgreSQL/Redis and
+frontend backend URL via environment variables. Repo has
+`backend/` and `frontend/` with incremental commit history,
+README (run + test instructions), DECISIONS.md, AI_USAGE.md.
+The assignment PDF itself was never published or shared.

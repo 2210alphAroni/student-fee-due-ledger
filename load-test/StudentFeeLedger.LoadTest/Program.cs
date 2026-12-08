@@ -1,19 +1,25 @@
 // Deterministic load test for the Student Fee & Due Ledger API (M11).
 //
-// Boots the REAL API in-process (WebApplicationFactory, the same pattern
-// as the API tests) against a FILE-based SQLite database, and hammers it
-// with concurrent HTTP requests. The point is the CORRECTNESS under
-// load, not just speed: no overpayment, no duplicate receipt numbers,
-// no gaps in the receipt sequence.
-//
+// Two modes:
+//   * Default: boots the REAL API in-process (WebApplicationFactory, the
+//     same pattern as the API tests) against a FILE-based SQLite database.
+//   * --base-url <url> (M12): hammers an already-running API over real
+//     HTTP instead — e.g. the docker-compose stack (PostgreSQL + Redis)
+//     or a locally started API. The seed, scenarios and correctness
+//     checks are identical; only the transport and the database differ.
+//     The numbers below are measured against the SQLite test double,
+//     in-process (TestServer transport, no real network). Re-run with
+//     --base-url against `docker compose up` for production numbers —
+//     see README.md.
 // Why SQLite, not PostgreSQL + Redis: this sandbox has no Docker and no
-// PostgreSQL/Redis server, so the real stack cannot run here. The
-// numbers below are measured against the SQLite test double, in-process
-// (TestServer transport, no real network). Re-run against
-// `docker compose up` for production numbers — see README.md.
+// PostgreSQL/Redis server, so the real stack cannot run here.
+// The point is the CORRECTNESS under load, not just speed: no
+// overpayment, no duplicate receipt numbers, no gaps in the receipt
+// sequence.
 //
 // Usage (from the repo root):
 //   ./load-test/run.sh [--workers 10] [--enrolments 50] [--payments 20] [--reads 200]
+//   ./load-test/run.sh --base-url http://localhost:8080 --results load-test/results-real-stack.json
 //
 // Exit code 0 when every correctness check passes, 1 otherwise.
 
@@ -49,6 +55,11 @@ var resultsPath = Path.IsPathRooted(options.ResultsPath)
     ? options.ResultsPath
     : Path.Combine(originalWorkingDirectory, options.ResultsPath);
 
+// --base-url mode (M12): target an already-running API over real HTTP
+// instead of booting one in-process. The seed, scenarios and checks
+// are identical; only the transport and the database differ.
+var useRealStack = options.BaseUrl is not null;
+
 var dbPath = Path.Combine(Path.GetTempPath(), "student-fee-ledger-loadtest.db");
 foreach (var suffix in new[] { "", "-wal", "-shm" })
 {
@@ -62,39 +73,61 @@ foreach (var suffix in new[] { "", "-wal", "-shm" })
 Console.WriteLine("Student Fee & Due Ledger — load test (M11)");
 Console.WriteLine($"  workers={options.Workers} enrolments={options.Enrolments} " +
     $"payments={options.Payments} reads={options.Reads}");
-Console.WriteLine($"  database: SQLite file {dbPath} (WAL, busy_timeout 30s)");
-Console.WriteLine("  transport: in-process TestServer (no real network)");
+if (useRealStack)
+{
+    Console.WriteLine($"  target: running API at {options.BaseUrl} (real HTTP, PostgreSQL + Redis)");
+}
+else
+{
+    Console.WriteLine($"  database: SQLite file {dbPath} (WAL, busy_timeout 30s)");
+    Console.WriteLine("  transport: in-process TestServer (no real network)");
+}
 Console.WriteLine();
 
 var report = new LoadTestReport
 {
     Workers = options.Workers,
-    Database = "SQLite file (WAL, busy_timeout 30s), WebApplicationFactory in-process",
-    Transport = "TestServer (in-process, no real network)",
+    Database = useRealStack
+        ? "PostgreSQL 16 + Redis 7 (real stack, --base-url)"
+        : "SQLite file (WAL, busy_timeout 30s), WebApplicationFactory in-process",
+    Transport = useRealStack
+        ? $"HTTP over network ({options.BaseUrl})"
+        : "TestServer (in-process, no real network)",
 };
 
 var failedChecks = new List<string>();
 
-await using var factory = new LoadTestFactory(dbPath);
-using var client = factory.CreateClient();
+await using var factory = useRealStack ? null : new LoadTestFactory(dbPath);
+using var client = useRealStack
+    ? new HttpClient { BaseAddress = new Uri(options.BaseUrl!) }
+    : factory!.CreateClient();
 
-// Schema + WAL mode, once, before any load.
-await using (var scope = factory.Services.CreateAsyncScope())
+// Schema + WAL mode, once, before any load (in-process mode only: the
+// real-stack API owns its own database, already migrated).
+if (!useRealStack)
 {
-    var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
-    await db.Database.EnsureCreatedAsync();
-    await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+    await using (var scope = factory!.Services.CreateAsyncScope())
+    {
+        var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
+    }
 }
 
+// In --base-url mode the seed names carry a timestamp suffix so the
+// driver can run twice against the same database (branch and program
+// names are unique). In-process mode keeps the fixed names.
+var seedSuffix = useRealStack ? $"-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}" : "";
+
 // ---- Seed: one branch, one program (two courses, 6000 + 4000 = 10000) ----
-var branchResponse = await client.PostAsJsonAsync("/branches", new { name = "LoadTest Branch" });
+var branchResponse = await client.PostAsJsonAsync("/branches", new { name = $"LoadTest Branch{seedSuffix}" });
 var branchBody = await branchResponse.Content.ReadFromJsonAsync<JsonElement>();
 var branchId = branchBody.GetProperty("id").GetGuid();
 var branchCode = branchBody.GetProperty("code").GetInt32();
 
 var programResponse = await client.PostAsJsonAsync("/programs", new
 {
-    name = "LoadTest Program",
+    name = $"LoadTest Program{seedSuffix}",
     courses = new[]
     {
         new { name = "Course A", fee = 6000 },
@@ -333,7 +366,8 @@ internal sealed record LoadTestOptions(
     int Enrolments,
     int Payments,
     int Reads,
-    string ResultsPath)
+    string ResultsPath,
+    string? BaseUrl)
 {
     public static LoadTestOptions Parse(string[] args)
     {
@@ -342,6 +376,7 @@ internal sealed record LoadTestOptions(
         var payments = 20;
         var reads = 200;
         var results = Path.Combine("load-test", "results.json");
+        string? baseUrl = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -362,10 +397,13 @@ internal sealed record LoadTestOptions(
                 case "--results" when i + 1 < args.Length:
                     results = args[++i];
                     break;
+                case "--base-url" when i + 1 < args.Length:
+                    baseUrl = args[++i];
+                    break;
             }
         }
 
-        return new LoadTestOptions(workers, enrolments, payments, reads, results);
+        return new LoadTestOptions(workers, enrolments, payments, reads, results, baseUrl);
     }
 }
 

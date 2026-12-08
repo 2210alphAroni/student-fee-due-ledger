@@ -1,0 +1,46 @@
+{
+  "Workers": 10,
+  "Database": "PostgreSQL 16 \u002B Redis 7 (real stack, --base-url)",
+  "Transport": "HTTP over network (http://localhost:8080)",
+  "Enrolments": {
+    "Name": "Concurrent enrolments",
+    "Requests": 50,
+    "Failures": 0,
+    "WallSeconds": 0.1059458,
+    "RequestsPerSecond": 471.9394256308414,
+    "MeanMs": 17.828453999999997,
+    "MinMs": 5.9006,
+    "MaxMs": 50.6519,
+    "P50Ms": 10.0217,
+    "P95Ms": 38.1647,
+    "P99Ms": 50.6519
+  },
+  "Payments": {
+    "Name": "Concurrent payments, one student",
+    "Requests": 20,
+    "Failures": 0,
+    "WallSeconds": 0.6917479,
+    "RequestsPerSecond": 28.912267026759316,
+    "MeanMs": 215.05773000000005,
+    "MinMs": 7.6755,
+    "MaxMs": 684.9885,
+    "P50Ms": 43.7599,
+    "P95Ms": 603.4549,
+    "P99Ms": 684.9885
+  },
+  "Reads": {
+    "Name": "Mixed reads",
+    "Requests": 200,
+    "Failures": 0,
+    "WallSeconds": 0.9879477,
+    "RequestsPerSecond": 202.4398659969551,
+    "MeanMs": 49.106127000000015,
+    "MinMs": 7.8054,
+    "MaxMs": 182.6888,
+    "P50Ms": 30.2241,
+    "P95Ms": 104.6946,
+    "P99Ms": 172.0442
+  },
+  "ChecksPassed": true,
+  "Failures": []
+}

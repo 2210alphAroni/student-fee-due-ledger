@@ -101,6 +101,17 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
+The real-stack check is done (M12): the API was exercised once
+against real PostgreSQL 16 + Redis 7 — all 5 migrations applied
+cleanly, 36 functional checks passed (discount rounding 87.5 → 88,
+fee snapshot, receipt sequence, 422 overpayment, reversal once only
++ 409, receipt never reused, collection-report arithmetic, search,
+CORS), and a two-instance concurrency proof (20 parallel payments
+split across two API instances: exactly 10 succeed, 10 rejected
+with 422, receipts sequential with no gaps or duplicates, final
+due 0; parallel double-reversal: exactly one 201, one 409).
+See `DECISIONS.md` (M12).
+
 ## API (implemented: 11 of 11)
 
 | # | Method & path | Purpose | Status |
@@ -195,7 +206,14 @@ feature at a time (never the whole project at once).
   Concurrent enrolments, concurrent payments on one student (exactly
   10 of 20 succeed, 10 rejected with 422, receipts 0100000001–
   0100000010 with no gaps or duplicates, final due 0) and mixed reads.
-- **M12 — Final audit**: dependency audit, security review, docs, submission.
+- **M12 — Final audit** (done): dependency audit (zero AI runtime
+  dependency — see `DECISIONS.md`), security review, CORS fix (the
+  frontend could not call the API from a browser before M12), the
+  duplicated `ValidationException` consolidated into one, real-stack
+  verification against PostgreSQL 16 + Redis 7 (all 5 migrations
+  applied cleanly, 36 functional checks, two-instance concurrency
+  proof, load test re-run with `--base-url` — see "Load test" below),
+  docs, submission.
 
 ## Load test (M11, bonus)
 
@@ -246,6 +264,47 @@ Enrolments and reads show the same shape (fast p50, long tail)
 because SQLite has a single writer. Numbers move between runs on
 a shared VM (an earlier run gave enrolments 77.7 req/s and reads
 254.9 req/s); treat them as an order of magnitude, not a benchmark.
+
+### Measured results against the real stack (2026-12-08, M12)
+
+The driver gained a `--base-url` mode in M12, so the same
+scenarios run against an already-running API over real HTTP:
+
+```bash
+./load-test/run.sh --base-url http://localhost:8080 --results load-test/results-real-stack.json
+```
+
+Setup: Linux VM, Ubuntu 24.04.5 LTS, 4 vCPU, ~8 GB RAM, .NET 8.0.428,
+10 workers. Database: **PostgreSQL 16 + Redis 7** (installed locally;
+the same images `docker-compose.yml` uses), API on
+http://localhost:8080, real HTTP. Full numbers in
+`load-test/results-real-stack.json`.
+
+| Scenario | Requests | Failures | Wall | Throughput | Mean | p50 | p95 | p99 | Max |
+|---|---|---|---|---|---|---|---|---|---|
+| Concurrent enrolments (50 students, payable 10000 each) | 50 | 0 | 0.11 s | 471.9 req/s | 17.8 ms | 10.0 ms | 38.2 ms | 50.7 ms | 50.7 ms |
+| Concurrent payments, one student (20 × 1000 taka vs due 10000) | 20 | 0 | 0.69 s | 28.9 req/s | 215.1 ms | 43.8 ms | 603.5 ms | 685.0 ms | 685.0 ms |
+| Mixed reads (`GET /students`, daily collection, branch due) | 200 | 0 | 0.99 s | 202.4 req/s | 49.1 ms | 30.2 ms | 104.7 ms | 172.0 ms | 182.7 ms |
+
+Correctness under load on the real stack (same checks as above):
+
+- Enrolments: all 50 returned 201, every one with totalPayable 10000.
+- Payments: exactly **10 succeeded** and **10 were rejected with
+  422**. Receipts were exactly **0300000001–0300000010** — no gaps,
+  no duplicates (branch code 03 is the driver's fresh branch on
+  that database). Final account: totalPaid 10000, due 0.
+- Reads: all 200 returned 200.
+
+The same-student payments are ~5× faster on the real stack than
+on SQLite (28.9 vs 5.4 req/s) because PostgreSQL has real
+concurrent writers while SQLite serializes on a single writer
+lock — but the shape is the same (fast p50, long tail from the
+per-student lock queueing). A separate two-instance check (M12,
+not the driver) split 20 parallel payments across two API
+instances against the same PostgreSQL + Redis: exactly 10
+succeeded, 10 got 422, receipts sequential with no gaps or
+duplicates, final due 0 — the multi-instance rule from the brief
+proven for real.
 
 ## Key business rules (from the brief)
 

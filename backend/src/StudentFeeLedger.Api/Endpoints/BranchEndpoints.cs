@@ -1,4 +1,5 @@
 using StudentFeeLedger.Application.Branches;
+using StudentFeeLedger.Application.Common;
 using StudentFeeLedger.Application.Students;
 
 namespace StudentFeeLedger.Api.Endpoints;
@@ -49,7 +50,7 @@ public static class BranchEndpoints
                 var report = await service.GetDailyCollectionsAsync(branchId, date, ct);
                 return Results.Ok(report);
             }
-            catch (Application.Common.ValidationException ex)
+            catch (ValidationException ex)
             {
                 return Results.ValidationProblem(ex.Errors);
             }
