@@ -411,5 +411,9 @@ transactions). See `DECISIONS.md`.
 - ⛔ No real PostgreSQL run yet: same as M2–M5 — API tests use
   SQLite in-memory as the test double; Npgsql wiring unproven
   against a real server, verified in M12 via `docker compose up`.
-- ⏳ Push pending at the time of writing (see the commit history);
-  remote to be verified with `list_commits` after the push.
+- ✅ Pushed to GitHub (commit f0ecc13e, "Milestone 6: Student
+  details (GET /students/{id}, details screen)"); remote verified
+  with `list_commits` (head is f0ecc13, on top of M5's a96430c)
+  and `get_file_contents` of the endpoint file (contains
+  `GetStudentDetailsAsync`) and the frontend (contains the
+  "হিসাব দেখুন" button).
