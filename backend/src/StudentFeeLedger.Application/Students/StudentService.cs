@@ -17,11 +17,19 @@ public sealed class StudentService
 {
     private readonly IStudentRepository _students;
     private readonly IStudentOperationLock _lock;
+    private readonly TimeZoneInfo _reportTimeZone;
 
-    public StudentService(IStudentRepository students, IStudentOperationLock studentLock)
+    public StudentService(
+        IStudentRepository students,
+        IStudentOperationLock studentLock,
+        TimeZoneInfo? reportTimeZone = null)
     {
         _students = students;
         _lock = studentLock;
+        // The report timezone comes from the App:TimeZone setting
+        // (registered in Infrastructure); tests that construct the
+        // service directly get the brief's Asia/Dhaka default.
+        _reportTimeZone = reportTimeZone ?? TimeZoneInfo.FindSystemTimeZoneById("Asia/Dhaka");
     }
 
     public async Task<StudentResponse> EnrollStudentAsync(EnrollStudentRequest? request, CancellationToken cancellationToken = default)
@@ -134,6 +142,54 @@ public sealed class StudentService
                 await acquisition.Releaser.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Daily collection report (GET
+    /// /branches/{branchId}/collections?date=YYYY-MM-DD, M9).
+    /// The date must be a plain calendar date in YYYY-MM-DD form
+    /// (400 otherwise — a datetime or a differently formatted
+    /// date is not a day). Unknown branch is a 404. "Day" means
+    /// the Asia/Dhaka calendar day (the App:TimeZone setting),
+    /// whatever timezone the server runs in: the day's window is
+    /// midnight-to-midnight in that zone, converted to UTC, and
+    /// the repository compares instants against it. Payments count
+    /// on their receivedAt day, reversals on their reversal day
+    /// in the original payment's branch, so a later reversal never
+    /// changes an earlier day's report.
+    /// </summary>
+    public async Task<DailyCollectionReportResponse> GetDailyCollectionsAsync(Guid branchId, string? date, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(date))
+        {
+            throw new ValidationException("date", "Date is required (YYYY-MM-DD).");
+        }
+
+        if (!DateOnly.TryParseExact(
+                date.Trim(),
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out var day))
+        {
+            throw new ValidationException("date", "Date must be in YYYY-MM-DD format.");
+        }
+
+        var branch = await _students.GetBranchAsync(branchId, cancellationToken);
+        if (branch is null)
+        {
+            throw new BranchNotFoundException(branchId);
+        }
+
+        // Midnight-to-midnight in the report zone, as UTC
+        // instants. Asia/Dhaka has no daylight saving, so the
+        // window is always exactly 24 hours; ConvertTimeToUtc
+        // with an Unspecified DateTime treats it as zone time.
+        var dayStartUtc = TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), _reportTimeZone);
+        var dayEndUtc = dayStartUtc.AddDays(1);
+
+        var collections = await _students.GetDailyCollectionsAsync(branchId, dayStartUtc, dayEndUtc, cancellationToken);
+        return DailyCollectionReportResponse.From(branchId, branch.Name, day, collections);
     }
 
     /// <summary>
@@ -262,7 +318,14 @@ public sealed class StudentService
             }
             else
             {
-                receivedAtUtc = request.ReceivedAt.Value;
+                // Normalized to UTC at the boundary: every stored
+                // timestamp is UTC, so a range comparison (the M9
+                // daily report) means the same instant on the
+                // SQLite test double — which compares the stored
+                // text — as on PostgreSQL timestamptz. A value
+                // kept with its +06:00 offset would compare as a
+                // different instant on SQLite.
+                receivedAtUtc = request.ReceivedAt.Value.ToUniversalTime();
             }
         }
 

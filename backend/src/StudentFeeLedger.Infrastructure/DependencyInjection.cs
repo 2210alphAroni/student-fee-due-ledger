@@ -28,6 +28,15 @@ public static class DependencyInjection
         services.AddScoped<IProgramRepository, ProgramRepository>();
         services.AddScoped<IStudentRepository, StudentRepository>();
 
+        // Report timezone (M9): "day" means a calendar day in this
+        // zone (App:TimeZone, Asia/Dhaka per the brief), whatever
+        // timezone the server runs in. Read once at startup so a
+        // misspelled zone id fails fast instead of failing the
+        // first report request.
+        services.AddSingleton(sp =>
+            TimeZoneInfo.FindSystemTimeZoneById(
+                sp.GetRequiredService<IConfiguration>()["App:TimeZone"] ?? "Asia/Dhaka"));
+
         // Per-student operation lock (M7): Redis in production.
         // The lock connects lazily and falls back to database-only
         // serialization when Redis is unreachable, so the app

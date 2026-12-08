@@ -682,3 +682,99 @@ the API tests boot the real API through `WebApplicationFactory`
 and swap the Npgsql `DbContext` for SQLite in-memory. The final
 audit (M12) must still exercise the API once against real
 PostgreSQL via `docker compose up`.
+
+## M9 — Daily collection report
+
+### "Day" means the Asia/Dhaka calendar day, as a UTC window
+
+The service takes the `date` query value as a plain calendar
+date (`DateOnly.TryParseExact` with the exact `yyyy-MM-dd`
+format — a datetime or any other format is a 400) and turns it
+into a midnight-to-midnight window in the report timezone:
+`TimeZoneInfo.ConvertTimeToUtc(day 00:00, zone)` for the start,
+plus exactly 24 hours for the end. Asia/Dhaka has no daylight
+saving, so the window is always exactly 24 hours. The
+repository compares instants against that window, never local
+times: payments by `ReceivedAtUtc`, reversals by
+`ReversedAtUtc`. Every stored timestamp is UTC (payments are
+normalized to UTC in the service in M7, reversals are stamped
+with `UtcNow` in M8), so the window means the same instant on
+the SQLite test double and on PostgreSQL `timestamptz`.
+
+### The timezone comes from configuration, with the brief's default
+
+`TimeZoneInfo` is registered in the Infrastructure composition
+root from the `App:TimeZone` setting, defaulting to
+`Asia/Dhaka` when the setting is absent. The service takes it
+as an optional constructor argument and falls back to
+`TimeZoneInfo.FindSystemTimeZoneById("Asia/Dhaka")` when no
+timezone is supplied (the unit tests construct the service
+directly, so they get the brief's default without a host).
+Making the zone a setting rather than a hard-coded constant
+keeps the code honest about where the rule lives, and keeps the
+door open for a future deployment in another country — but the
+brief's rule is Asia/Dhaka, and that is the default everywhere.
+
+### Payments count on their receivedAt day, reversals on their reversal day
+
+A payment that was later reversed still appears in the
+payments list of its `receivedAt` day — it happened that day —
+and the reversal is a separate row on the reversal day, in the
+original payment's branch (snapshotted in the reversal row in
+M8, never the cashier's current branch). So a later reversal
+never changes an earlier day's report: the earlier day's
+payments list is untouched, and only the reversal day gains a
+reversal row. The response carries both lists plus three totals
+— total collected, total reversed, net collected — computed
+from the same two lists, so the totals and the breakdown can
+never disagree. Unknown branch → 404; missing or malformed
+date → 400.
+
+### The day window is applied in memory, because SQLite cannot translate DateTimeOffset comparisons
+
+EF Core's SQLite provider cannot translate `DateTimeOffset`
+comparisons (`>=`, `<`) at all — the first M9 test run failed
+with 6 API 500s on exactly this. The repository therefore
+reads one branch's rows (the branch filter does translate and
+uses the index, so the read is scoped) and applies the window
+and the ordering in memory. The same limitation already forced
+in-memory ordering in M3/M5/M7 (SQLite cannot translate
+`ORDER BY` on `DateTimeOffset` either). One branch's one day of
+rows is small, so the in-memory filter and sort are cheap and
+behave identically on PostgreSQL. On PostgreSQL the same
+server-side range filter would translate fine against
+`timestamptz` — the in-memory step is a test-double workaround,
+not a production requirement.
+
+### Production alternative: a persisted Dhaka-day column
+
+If the report ever has to run over a whole institute's history
+instead of one branch and one day, the in-memory window stops
+being cheap. The honest production alternative is a persisted
+column on payments and reversals holding the Asia/Dhaka
+calendar day of `receivedAt` / reversal time (a plain `date`,
+indexed per branch), so the report becomes one indexed
+equality filter per table. That column is deliberately not
+added now: it would duplicate a value derivable from the
+timestamp, and the brief's report is one branch, one day. M12
+should re-check this decision if the report's scope grows.
+
+### The report screen reuses the branch picker
+
+The frontend "দৈনিক collection" section has a branch picker, a
+date picker (defaulting to today), the three totals, and the
+payment and reversal tables with Bangla empty states and
+Bangla error messages (unknown branch, bad date). It reads
+from the same `GET /branches/{id}/collections?date=` endpoint,
+so the screen and the API can never disagree about a day's
+numbers.
+
+### API tests use SQLite in-memory, not PostgreSQL
+
+Same as M2–M8: no PostgreSQL server exists in this sandbox, so
+the API tests boot the real API through `WebApplicationFactory`
+and swap the Npgsql `DbContext` for SQLite in-memory. The final
+audit (M12) must still exercise the API once against real
+PostgreSQL via `docker compose up` — including this endpoint,
+because the in-memory window is the one place where the test
+double and PostgreSQL take different paths.

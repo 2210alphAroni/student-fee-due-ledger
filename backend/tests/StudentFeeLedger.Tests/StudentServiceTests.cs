@@ -1061,6 +1061,223 @@ public sealed class StudentServiceTests
         Assert.Equal(29750, row.Due);
     }
 
+    // ---- Milestone 9: daily collection report ----
+
+    /// <summary>A Dhaka time as a DateTimeOffset (Asia/Dhaka is UTC+6, no daylight saving).</summary>
+    private static DateTimeOffset Dhaka(int year, int month, int day, int hour, int minute) =>
+        new(year, month, day, hour, minute, 0, TimeSpan.FromHours(6));
+
+    private static async Task<Guid> EnrollStudentNamedAsync(
+        FakeStudentRepository repo, StudentService service, string name, string mobile)
+    {
+        var program = await repo.GetProgramByNameAsync("Web Development — Spring 2027");
+        var created = await service.EnrollStudentAsync(new EnrollStudentRequest(
+            name, mobile, repo.BranchId, program!.Id,
+            program.Courses.Select(c => c.Id).ToList(), null));
+        return created.Id;
+    }
+
+    private static async Task<PaymentResponse> TakePaymentOnAsync(
+        StudentService service, Guid studentId, Guid branchId, int amount, DateTimeOffset receivedAt) =>
+        await service.TakePaymentAsync(studentId, new TakePaymentRequest(amount, receivedAt, branchId));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GetDailyCollections_MissingDate_ThrowsValidationException(string? date)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.GetDailyCollectionsAsync(repo.BranchId, date));
+        Assert.True(ex.Errors.ContainsKey("date"));
+    }
+
+    [Theory]
+    [InlineData("not-a-date")]
+    [InlineData("2026-13-01")]
+    [InlineData("2026-12-01T00:00:00")]
+    [InlineData("01-12-2026")]
+    [InlineData("2026/12/01")]
+    public async Task GetDailyCollections_InvalidDate_ThrowsValidationException(string date)
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
+            service.GetDailyCollectionsAsync(repo.BranchId, date));
+        Assert.True(ex.Errors.ContainsKey("date"));
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_UnknownBranch_ThrowsBranchNotFoundException()
+    {
+        var service = new StudentService(SeededRepository(), new FakeStudentOperationLock());
+
+        await Assert.ThrowsAsync<BranchNotFoundException>(() =>
+            service.GetDailyCollectionsAsync(Guid.NewGuid(), "2026-12-01"));
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_EmptyDay_ReturnsZeroTotals()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        await EnrollStandardStudentAsync(repo, service);
+
+        var report = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-01");
+
+        Assert.Equal(repo.BranchId, report.BranchId);
+        Assert.Equal("Dhanmondi", report.BranchName);
+        Assert.Equal("2026-12-01", report.Date);
+        Assert.Equal(0, report.TotalCollected);
+        Assert.Equal(0, report.TotalReversed);
+        Assert.Equal(0, report.NetCollected);
+        Assert.Empty(report.Payments);
+        Assert.Empty(report.Reversals);
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_TotalsAndBreakdown()
+    {
+        var repo = SeededRepository();
+        repo.SeedBranch(Branch.Create(2, "Mirpur", DateTimeOffset.UtcNow));
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var rahimId = await EnrollStandardStudentAsync(repo, service);
+        var karimId = await EnrollStudentNamedAsync(repo, service, "Karim Rahman", "01798765432");
+        var mirpurId = repo.MirpurBranchId;
+
+        // Two payments at Dhanmondi on 2026-12-01, one at Mirpur
+        // the same day, one at Dhanmondi the next day.
+        await TakePaymentOnAsync(service, rahimId, repo.BranchId, 10000, Dhaka(2026, 12, 1, 10, 0));
+        await TakePaymentOnAsync(service, karimId, repo.BranchId, 5000, Dhaka(2026, 12, 1, 15, 30));
+        await TakePaymentOnAsync(service, rahimId, mirpurId, 7000, Dhaka(2026, 12, 1, 11, 0));
+        await TakePaymentOnAsync(service, rahimId, repo.BranchId, 3000, Dhaka(2026, 12, 2, 9, 0));
+
+        // A reversal on 2026-12-01 of a payment received the day
+        // before: the payment itself is not in this day's payments,
+        // but the reversal is.
+        var oldPayment = await TakePaymentOnAsync(service, karimId, repo.BranchId, 4000, Dhaka(2026, 11, 30, 10, 0));
+        var oldPaymentRow = await repo.GetPaymentAsync(oldPayment.Id, CancellationToken.None);
+        repo.SeedReversal(Reversal.Create(oldPaymentRow!, "wrong amount", Dhaka(2026, 12, 1, 16, 0)));
+
+        var report = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-01");
+
+        Assert.Equal(15000, report.TotalCollected);
+        Assert.Equal(4000, report.TotalReversed);
+        Assert.Equal(11000, report.NetCollected);
+        Assert.Equal(2, report.Payments.Count);
+        Assert.Equal("Rahim Uddin", report.Payments[0].StudentName);
+        Assert.Equal("0100000001", report.Payments[0].ReceiptNumber);
+        Assert.Equal(10000, report.Payments[0].Amount);
+        Assert.Equal("Karim Rahman", report.Payments[1].StudentName);
+        Assert.Equal("0100000002", report.Payments[1].ReceiptNumber);
+        Assert.Equal(5000, report.Payments[1].Amount);
+        var reversal = Assert.Single(report.Reversals);
+        Assert.Equal("Karim Rahman", reversal.StudentName);
+        // The reversal snapshots the old payment's receipt: that
+        // payment was the fourth at Dhanmondi (after the 10000,
+        // 5000 and 3000 payments; the Mirpur payment has its own
+        // branch counter).
+        Assert.Equal("0100000004", reversal.ReceiptNumber);
+        Assert.Equal(4000, reversal.Amount);
+        Assert.Equal("wrong amount", reversal.Reason);
+
+        // The other branch and the next day see only their own rows.
+        var mirpur = await service.GetDailyCollectionsAsync(mirpurId, "2026-12-01");
+        Assert.Equal(7000, mirpur.TotalCollected);
+        Assert.Equal(0, mirpur.TotalReversed);
+        Assert.Single(mirpur.Payments);
+        var nextDay = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-02");
+        Assert.Equal(3000, nextDay.TotalCollected);
+        Assert.Equal(0, nextDay.TotalReversed);
+        Assert.Single(nextDay.Payments);
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_LaterReversal_DoesNotChangeEarlierDay()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakePaymentOnAsync(service, studentId, repo.BranchId, 10000, Dhaka(2026, 12, 1, 10, 0));
+        var paymentRow = await repo.GetPaymentAsync(payment.Id, CancellationToken.None);
+        repo.SeedReversal(Reversal.Create(paymentRow!, "wrong student", Dhaka(2026, 12, 3, 10, 0)));
+
+        // The payment's day still shows the money as collected:
+        // the reversal belongs to its own day, not the payment's.
+        var paymentDay = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-01");
+        Assert.Equal(10000, paymentDay.TotalCollected);
+        Assert.Equal(0, paymentDay.TotalReversed);
+        Assert.Equal(10000, paymentDay.NetCollected);
+        Assert.Single(paymentDay.Payments);
+        Assert.Empty(paymentDay.Reversals);
+
+        // The reversal day shows only the reversal: net negative,
+        // because that day gave money back and took none.
+        var reversalDay = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-03");
+        Assert.Equal(0, reversalDay.TotalCollected);
+        Assert.Equal(10000, reversalDay.TotalReversed);
+        Assert.Equal(-10000, reversalDay.NetCollected);
+        Assert.Empty(reversalDay.Payments);
+        var reversal = Assert.Single(reversalDay.Reversals);
+        Assert.Equal("0100000001", reversal.ReceiptNumber);
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_DayBoundary_FollowsDhakaDay()
+    {
+        var repo = SeededRepository();
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+
+        // 23:30 Dhaka on 2026-12-01 is still that Dhaka day;
+        // 00:30 Dhaka on 2026-12-02 is the next one — even though
+        // both are 2026-12-01 in UTC.
+        await TakePaymentOnAsync(service, studentId, repo.BranchId, 5000, Dhaka(2026, 12, 1, 23, 30));
+        await TakePaymentOnAsync(service, studentId, repo.BranchId, 6000, Dhaka(2026, 12, 2, 0, 30));
+
+        var firstDay = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-01");
+        Assert.Equal(5000, firstDay.TotalCollected);
+        Assert.Single(firstDay.Payments);
+        Assert.Equal(5000, firstDay.Payments[0].Amount);
+
+        var secondDay = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-02");
+        Assert.Equal(6000, secondDay.TotalCollected);
+        Assert.Single(secondDay.Payments);
+        Assert.Equal(6000, secondDay.Payments[0].Amount);
+    }
+
+    [Fact]
+    public async Task GetDailyCollections_ReversalCountsInOriginalPaymentBranch()
+    {
+        var repo = SeededRepository();
+        repo.SeedBranch(Branch.Create(2, "Mirpur", DateTimeOffset.UtcNow));
+        var service = new StudentService(repo, new FakeStudentOperationLock());
+        // Enrolled at Dhanmondi, but paid at the Mirpur counter.
+        var studentId = await EnrollStandardStudentAsync(repo, service);
+        var payment = await TakePaymentOnAsync(service, studentId, repo.MirpurBranchId, 10000, Dhaka(2026, 12, 1, 10, 0));
+        var paymentRow = await repo.GetPaymentAsync(payment.Id, CancellationToken.None);
+        repo.SeedReversal(Reversal.Create(paymentRow!, "wrong student", Dhaka(2026, 12, 1, 16, 0)));
+
+        // The enrolment branch sees neither the payment nor the
+        // reversal; the payment's branch sees both.
+        var enrolledBranch = await service.GetDailyCollectionsAsync(repo.BranchId, "2026-12-01");
+        Assert.Equal(0, enrolledBranch.TotalCollected);
+        Assert.Equal(0, enrolledBranch.TotalReversed);
+        Assert.Empty(enrolledBranch.Payments);
+        Assert.Empty(enrolledBranch.Reversals);
+
+        var paymentBranch = await service.GetDailyCollectionsAsync(repo.MirpurBranchId, "2026-12-01");
+        Assert.Equal(10000, paymentBranch.TotalCollected);
+        Assert.Equal(10000, paymentBranch.TotalReversed);
+        Assert.Equal(0, paymentBranch.NetCollected);
+        Assert.Single(paymentBranch.Payments);
+        Assert.Single(paymentBranch.Reversals);
+    }
+
     /// <summary>
     /// Fake per-student lock for service tests. By default it really
     /// serializes (one gate for all students — stricter than the
@@ -1128,6 +1345,9 @@ public sealed class StudentServiceTests
                 .Sum(r => r.Amount);
 
         public Guid BranchId => _branches[0].Id;
+
+        /// <summary>The id of the second seeded branch ("Mirpur"), when one was seeded.</summary>
+        public Guid MirpurBranchId => _branches.First(b => b.Name == "Mirpur").Id;
 
         public void SeedBranch(Branch branch) => _branches.Add(branch);
 
@@ -1285,5 +1505,55 @@ public sealed class StudentServiceTests
                 .OrderBy(r => r.ReversedAtUtc)
                 .ThenBy(r => r.ReceiptNumber)
                 .ToList());
+
+        /// <summary>
+        /// Test-only seeding: insert a payment or reversal with a
+        /// chosen timestamp, so report tests can place a payment's
+        /// receivedAt day and a reversal's reversal day exactly
+        /// where the rule needs them (the service always stamps a
+        /// reversal "now", so the fake's ReversePaymentAsync cannot
+        /// put one on a past day).
+        /// </summary>
+        public void SeedPayment(Payment payment) => _payments.Add(payment);
+
+        public void SeedReversal(Reversal reversal) => _reversals.Add(reversal);
+
+        /// <summary>
+        /// In-memory mirror of the real daily-collection query:
+        /// payments by receivedAt in the window, reversals by
+        /// reversal time in the window, both for this branch, with
+        /// the student's name joined in. DateTimeOffset comparison
+        /// here is instant-based, as on PostgreSQL timestamptz.
+        /// </summary>
+        public Task<DailyCollections> GetDailyCollectionsAsync(Guid branchId, DateTimeOffset dayStartUtc, DateTimeOffset dayEndUtc, CancellationToken cancellationToken)
+        {
+            var payments = _payments
+                .Where(p => p.BranchId == branchId
+                    && p.ReceivedAtUtc >= dayStartUtc
+                    && p.ReceivedAtUtc < dayEndUtc)
+                .OrderBy(p => p.ReceivedAtUtc)
+                .ThenBy(p => p.ReceiptNumber)
+                .Select(p => new CollectionPaymentRow(
+                    p.Id, p.StudentId,
+                    _students.First(s => s.Id == p.StudentId).Name,
+                    p.ReceiptNumber, p.Amount, p.ReceivedAtUtc))
+                .ToList();
+            var reversals = _reversals
+                .Where(r => r.BranchId == branchId
+                    && r.ReversedAtUtc >= dayStartUtc
+                    && r.ReversedAtUtc < dayEndUtc)
+                .OrderBy(r => r.ReversedAtUtc)
+                .ThenBy(r => r.ReceiptNumber)
+                .Select(r =>
+                {
+                    var payment = _payments.First(p => p.Id == r.PaymentId);
+                    return new CollectionReversalRow(
+                        r.Id, r.PaymentId, payment.StudentId,
+                        _students.First(s => s.Id == payment.StudentId).Name,
+                        r.ReceiptNumber, r.Amount, r.Reason, r.ReversedAtUtc);
+                })
+                .ToList();
+            return Task.FromResult(new DailyCollections(payments, reversals));
+        }
     }
 }

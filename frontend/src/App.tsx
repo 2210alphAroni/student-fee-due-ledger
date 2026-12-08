@@ -165,6 +165,40 @@ type ReversalResult = {
   createdAtUtc: string
 }
 
+// Daily collection report (GET /branches/{id}/collections?date=,
+// M9): one branch, one Asia/Dhaka day — payments counted on
+// their receivedAt day, reversals on their reversal day.
+type CollectionPaymentItem = {
+  id: string
+  studentId: string
+  studentName: string
+  receiptNumber: string
+  amount: number
+  receivedAtUtc: string
+}
+
+type CollectionReversalItem = {
+  id: string
+  paymentId: string
+  studentId: string
+  studentName: string
+  receiptNumber: string
+  amount: number
+  reason: string
+  reversedAtUtc: string
+}
+
+type CollectionReport = {
+  branchId: string
+  branchName: string
+  date: string
+  totalCollected: number
+  totalReversed: number
+  netCollected: number
+  payments: CollectionPaymentItem[]
+  reversals: CollectionReversalItem[]
+}
+
 function apiErrorMessage(data: ApiError | null): string {
   if (data?.errors) {
     const first = Object.values(data.errors).flat()[0]
@@ -245,6 +279,19 @@ function App() {
   const [paying, setPaying] = useState(false)
   const [paymentError, setPaymentError] = useState<string | null>(null)
   const [paymentSuccess, setPaymentSuccess] = useState<string | null>(null)
+
+  // Daily collection report (M9): branch + date picker, totals and
+  // breakdown. The date defaults to today in Asia/Dhaka — the
+  // report's "day" — whatever timezone the cashier's computer is
+  // in. The branch defaults to the cashier's branch picked at the
+  // top of the page, but any branch can be picked here.
+  const [reportBranchId, setReportBranchId] = useState('')
+  const [reportDate, setReportDate] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date()),
+  )
+  const [report, setReport] = useState<CollectionReport | null>(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportError, setReportError] = useState<string | null>(null)
 
   const loadDetails = useCallback(
     async (studentId: string) => {
@@ -376,6 +423,37 @@ function App() {
       setPaymentError('সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।')
     } finally {
       setPaying(false)
+    }
+  }
+
+  async function loadReport() {
+    if (!apiUrl) {
+      setReportError('Backend-এর ঠিকানা (VITE_API_URL) দেওয়া হয়নি।')
+      return
+    }
+    const branchId = reportBranchId || selectedBranchId
+    if (!branchId) {
+      setReportError('আগে ব্রাঞ্চ বাছুন।')
+      return
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
+      setReportError('তারিখ ঠিক করে দিন।')
+      return
+    }
+    setReportLoading(true)
+    setReportError(null)
+    try {
+      const res = await fetch(`${apiUrl}/branches/${branchId}/collections?date=${reportDate}`)
+      if (res.status === 404) {
+        setReportError('এই শাখা পাওয়া যায়নি।')
+        return
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      setReport((await res.json()) as CollectionReport)
+    } catch {
+      setReportError('দিনের হিসাব আনতে পারিনি। সার্ভার চলছে কি না দেখুন।')
+    } finally {
+      setReportLoading(false)
     }
   }
 
@@ -1430,8 +1508,115 @@ function App() {
         </section>
       )}
 
+      <section className="setup" aria-label="দৈনিক collection">
+        <h2>দৈনিক collection</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void loadReport()
+          }}
+        >
+          <label>
+            শাখা
+            <select
+              value={reportBranchId || selectedBranchId}
+              onChange={(e) => setReportBranchId(e.target.value)}
+              disabled={reportLoading}
+            >
+              <option value="">ব্রাঞ্চ বাছুন</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            তারিখ
+            <input
+              type="date"
+              value={reportDate}
+              onChange={(e) => setReportDate(e.target.value)}
+              disabled={reportLoading}
+            />
+          </label>
+          <button type="submit" disabled={reportLoading}>
+            {reportLoading ? 'আনা হচ্ছে…' : 'রিপোর্ট দেখুন'}
+          </button>
+          {reportError && (
+            <p className="error" role="alert">
+              {reportError}
+            </p>
+          )}
+        </form>
+        {report && (
+          <>
+            <p>
+              {report.branchName} · {report.date} — মোট জমা:{' '}
+              <strong>{report.totalCollected} টাকা</strong> · মোট ফেরত:{' '}
+              <strong>{report.totalReversed} টাকা</strong> · নিট:{' '}
+              <strong>{report.netCollected} টাকা</strong>
+            </p>
+
+            <h3>জমা</h3>
+            {report.payments.length === 0 ? (
+              <p className="note">এই দিনে কোনো টাকা জমা হয়নি।</p>
+            ) : (
+              <table className="fee-table">
+                <thead>
+                  <tr>
+                    <th>রসিদ নম্বর</th>
+                    <th>স্টুডেন্ট</th>
+                    <th>টাকা</th>
+                    <th>নেওয়ার সময়</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.payments.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.receiptNumber}</td>
+                      <td>{p.studentName}</td>
+                      <td>{p.amount} টাকা</td>
+                      <td>{new Date(p.receivedAtUtc).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            <h3>ফেরত</h3>
+            {report.reversals.length === 0 ? (
+              <p className="note">এই দিনে কোনো পেমেন্ট ফেরত দেওয়া হয়নি।</p>
+            ) : (
+              <table className="fee-table">
+                <thead>
+                  <tr>
+                    <th>রসিদ নম্বর</th>
+                    <th>স্টুডেন্ট</th>
+                    <th>টাকা</th>
+                    <th>কারণ</th>
+                    <th>সময়</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.reversals.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.receiptNumber}</td>
+                      <td>{r.studentName}</td>
+                      <td>{r.amount} টাকা</td>
+                      <td>{r.reason}</td>
+                      <td>{new Date(r.reversedAtUtc).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' })}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </section>
+
       <p className="note">
-        Milestone 8 — reversal (one reversal per payment, due restored, receipt never reused).
+        Milestone 9 — daily collection report (payments by receivedAt day, reversals by reversal day, Asia/Dhaka).
       </p>
     </main>
   )

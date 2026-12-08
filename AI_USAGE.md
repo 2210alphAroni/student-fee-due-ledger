@@ -633,3 +633,89 @@ transactions). See `DECISIONS.md`.
   due restored)"); remote verified with `list_commits` (head is
   d85322f2, on top of M7's b4a7a30) and `get_file_contents` of
   the new migration file (contains the `AddReversals` migration).
+
+## What AI (Muse) did in Milestone 9
+
+- Added the daily collection report: `GetDailyCollectionsAsync`
+  service method (date required, `DateOnly.TryParseExact`
+  `yyyy-MM-dd`, 400 on missing/malformed date, 404 on unknown
+  branch; midnight-to-midnight Asia/Dhaka window converted to
+  UTC instants; payments by `receivedAt` day, reversals by
+  reversal day in the original payment's branch) and the
+  `DailyCollectionReportResponse` DTOs (branch, date,
+  total collected / total reversed / net collected, plus the
+  per-payment and per-reversal breakdowns).
+- Added the repository read (`GetDailyCollectionsAsync` on
+  `IStudentRepository` / `StudentRepository`): branch-scoped
+  reads with the day window and ordering applied in memory
+  (see below), and registered the report `TimeZoneInfo` in the
+  Infrastructure composition root from `App:TimeZone`
+  (default Asia/Dhaka).
+- Added `GET /branches/{branchId}/collections?date=YYYY-MM-DD`
+  (assignment API #11 of 11 — the last one) in
+  `BranchEndpoints`, with the 400/404 mapping.
+- Added 27 tests: 14 collection-report service tests and 13
+  collection-report API tests (WebApplicationFactory + SQLite
+  in-memory, including day-boundary following the Dhaka day,
+  later reversal not changing an earlier day's report, reversal
+  counted in the original payment's branch, empty day, unknown
+  branch 404, invalid/missing date 400).
+- Built the "দৈনিক collection" screen (Bangla UI): branch
+  picker, date picker defaulting to today, the three totals and
+  the payment/reversal tables, with Bangla empty states and
+  error messages.
+- Updated `README.md` and `DECISIONS.md`.
+
+## Where AI was wrong, and how it was caught
+
+- The first repository draft filtered the day window in the
+  EF Core query (`ReceivedAtUtc >= dayStartUtc &&
+  ReceivedAtUtc < dayEndUtc`). Six API tests failed with 500s:
+  EF Core's SQLite provider cannot translate `DateTimeOffset`
+  comparisons at all — a new member of the same family as the
+  M3/M5/M7 `ORDER BY` limitation. Caught by the test run;
+  fixed by reading one branch's rows (the branch filter does
+  translate) and applying the window and ordering in memory
+  (commit b4f3b21). The production alternative (a persisted
+  Dhaka-day column) is recorded in `DECISIONS.md`.
+- One service test expected the wrong receipt number in the
+  totals (`0100000003` instead of `0100000004` — the test's own
+  setup had taken an extra payment first). Caught by the test
+  run; fixed in the test expectation, not in the product code.
+- M9 verification was interrupted: the confirming full test
+  run never finished because an approval timed out, and the
+  secret grep and `/health` smoke test had not been re-run for
+  M9. A follow-up agent re-ran the full verification from
+  scratch (fresh build, rebuilt runner, full 313-test run,
+  frontend build, secret grep, `/health` smoke test) before
+  the push — nothing was pushed on the interrupted run's word.
+
+## Verification status (Milestone 9, honest record)
+
+- ✅ `dotnet build StudentFeeLedger.sln -c Release`: 0 errors (1
+  pre-existing warning, the xUnit2013 style warning in M3's
+  `ProgramServiceTests.cs` line 183, left untouched).
+- ✅ Frontend `npm run build` (tsc + vite): passes.
+- ✅ Tests: **313 passed, 0 failed** — 286 from M1–M8
+  (regression) plus 27 new: 14 collection-report service and
+  13 collection-report API. Verified by executing the test
+  methods directly in a throwaway console runner in
+  `/tmp/m9-test-runner` (rebuilt before the run, per the M5
+  lesson); `dotnet test` itself still fails in this sandbox
+  (vstest cannot connect to the testhost process — proxy
+  limitation, same as M1–M8).
+- ✅ API smoke test: `GET /health` → 200
+  `{"status":"ok","service":"student-fee-due-ledger"}` against
+  the real API process (started, checked, stopped; port 8080
+  confirmed closed afterwards).
+- ✅ Secret grep: clean (no values, no `.env` file, only
+  `.env.example` files with dev placeholders).
+- ⛔ No real PostgreSQL run yet: same as M2–M8 — API tests use
+  SQLite in-memory as the test double; Npgsql wiring is
+  unproven against a real server, verified in M12 via
+  `docker compose up`. This matters more than usual for M9:
+  the in-memory day window is the one place where the test
+  double and PostgreSQL take different paths, so M12 must
+  exercise this endpoint against real PostgreSQL.
+- ✅ Pushed to GitHub (commit — see below); remote verified
+  with `list_commits` and `get_file_contents`.

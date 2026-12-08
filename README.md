@@ -82,7 +82,9 @@ tests, 92 in total). M4 adds enrolment domain, service and API tests
 tests (21 new tests, 194 in total). M6 adds student-details service
 and API tests (5 new tests, 199 in total). M7 adds payment domain,
 service and API tests (56 new tests, 255 in total). M8 adds reversal
-domain, service and API tests (31 new tests, 286 in total). No
+domain, service and API tests (31 new tests, 286 in total). M9 adds
+daily-collection-report service and API tests (27 new tests, 313 in
+total). No
 PostgreSQL server is needed to run the tests:
 the API tests swap the Npgsql `DbContext` for SQLite in-memory, and
 the migration test applies the migration to SQLite. The repository SQL
@@ -97,7 +99,7 @@ TCP channel is intercepted by the sandbox egress proxy — see
 directly in a throwaway console runner (in `/tmp`, not part of the
 repo). On a normal machine `dotnet test` is the command to use.
 
-## API (implemented: 1–10 of 11)
+## API (implemented: 11 of 11)
 
 | # | Method & path | Purpose | Status |
 |---|---|---|---|
@@ -111,7 +113,7 @@ repo). On a normal machine `dotnet test` is the command to use.
 | 8 | `GET /students/{studentId}` | Full student account | ✅ M6 |
 | 9 | `POST /students/{studentId}/payments` | Take a payment | ✅ M7 |
 | 10 | `POST /payments/{paymentId}/reversal` | Reverse a payment | ✅ M8 |
-| 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | M9 |
+| 11 | `GET /branches/{branchId}/collections?date=YYYY-MM-DD` | Daily collection report | ✅ M9 |
 
 ## Milestones
 
@@ -168,8 +170,14 @@ feature at a time (never the whole project at once).
   branch. Concurrent reversals of the same payment are serialized
   by the same per-student lock as payments, with the serializable
   database transaction as the source of truth.
-- **M9 — Daily collection report**:
-  `GET /branches/{id}/collections?date=YYYY-MM-DD`.
+- **M9 — Daily collection report** (done):
+  `GET /branches/{id}/collections?date=YYYY-MM-DD` + "দৈনিক
+  collection" screen (branch + date picker, totals and the
+  payment/reversal breakdown). A payment counts on its
+  `receivedAt` day and a reversal on its reversal day, in the
+  original payment's branch; "day" is the Asia/Dhaka calendar
+  day, so a later reversal never changes an earlier day's report.
+  Unknown branch → 404; missing or malformed date → 400.
 - **M10 — Branch due report** (bonus): total due per branch, grouped by program.
 - **M11 — Load test** (bonus): load-test script + results.
 - **M12 — Final audit**: dependency audit, security review, docs, submission.

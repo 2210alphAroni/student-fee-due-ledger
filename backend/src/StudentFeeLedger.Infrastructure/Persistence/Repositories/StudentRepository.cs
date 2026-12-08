@@ -379,6 +379,72 @@ public sealed class StudentRepository : IStudentRepository
     }
 
     /// <summary>
+    /// One branch's daily collection (GET
+    /// /branches/{branchId}/collections, M9). Two plain reads,
+    /// each filtered by its own timestamp against the caller's
+    /// UTC window — payments by <c>ReceivedAtUtc</c>, reversals
+    /// by <c>ReversedAtUtc</c> (the reversal's branch is the
+    /// original payment's branch, snapshotted in M8). A payment
+    /// that was reversed still appears in the payments list of
+    /// its <c>receivedAt</c> day: it happened that day, and the
+    /// reversal is a separate row on the reversal day. Both lists
+    /// are ordered in memory after a plain read: SQLite, the test
+    /// double, cannot translate ORDER BY on DateTimeOffset (same
+    /// reason the payments and reversals lists order in memory);
+    /// one branch's one day of rows is small, so the in-memory
+    /// sort is cheap and behaves identically on PostgreSQL.
+    /// The day window itself is also applied in memory, after a
+    /// branch-scoped read: EF Core's SQLite provider cannot
+    /// translate DateTimeOffset comparisons (>=, &lt;) at all, so
+    /// a server-side range filter would fail on the test double
+    /// even though it translates fine on PostgreSQL timestamptz.
+    /// The branch filter does translate and uses the index, so
+    /// the read is scoped to one branch's rows; see DECISIONS.md
+    /// M9 for the production alternative (a persisted Dhaka-day
+    /// column). The caller passes instants, never local times,
+    /// and every stored timestamp is UTC (payments are normalized
+    /// to UTC in the service, reversals are stamped with UtcNow),
+    /// so the window means the same instant on the SQLite test
+    /// double and on PostgreSQL timestamptz.
+    /// </summary>
+    public async Task<DailyCollections> GetDailyCollectionsAsync(
+        Guid branchId,
+        DateTimeOffset dayStartUtc,
+        DateTimeOffset dayEndUtc,
+        CancellationToken cancellationToken)
+    {
+        var payments = await _db.Payments
+            .AsNoTracking()
+            .Where(p => p.BranchId == branchId)
+            .Join(_db.Students.AsNoTracking(), p => p.StudentId, s => s.Id,
+                (p, s) => new CollectionPaymentRow(p.Id, p.StudentId, s.Name, p.ReceiptNumber, p.Amount, p.ReceivedAtUtc))
+            .ToListAsync(cancellationToken);
+        payments = payments
+            .Where(p => p.ReceivedAtUtc >= dayStartUtc && p.ReceivedAtUtc < dayEndUtc)
+            .OrderBy(p => p.ReceivedAtUtc)
+            .ThenBy(p => p.ReceiptNumber)
+            .ToList();
+
+        var reversals = await _db.Reversals
+            .AsNoTracking()
+            .Where(r => r.BranchId == branchId)
+            .Join(_db.Payments.AsNoTracking(), r => r.PaymentId, p => p.Id,
+                (r, p) => new { Reversal = r, p.StudentId })
+            .Join(_db.Students.AsNoTracking(), x => x.StudentId, s => s.Id,
+                (x, s) => new CollectionReversalRow(
+                    x.Reversal.Id, x.Reversal.PaymentId, x.StudentId, s.Name,
+                    x.Reversal.ReceiptNumber, x.Reversal.Amount, x.Reversal.Reason, x.Reversal.ReversedAtUtc))
+            .ToListAsync(cancellationToken);
+        reversals = reversals
+            .Where(r => r.ReversedAtUtc >= dayStartUtc && r.ReversedAtUtc < dayEndUtc)
+            .OrderBy(r => r.ReversedAtUtc)
+            .ThenBy(r => r.ReceiptNumber)
+            .ToList();
+
+        return new DailyCollections(payments, reversals);
+    }
+
+    /// <summary>
     /// What a student has actually paid: the sum of their payments
     /// minus the amounts of their reversed payments. A reversed
     /// payment happened, but its money no longer counts.

@@ -1,12 +1,16 @@
 using StudentFeeLedger.Application.Branches;
+using StudentFeeLedger.Application.Students;
 
 namespace StudentFeeLedger.Api.Endpoints;
 
 /// <summary>
-/// Branch endpoints (assignment API #1 and #2). Error mapping is
-/// explicit and predictable: invalid input → 400, duplicate name or
-/// exhausted code space → 409. Anything unexpected is left to the
-/// framework's default 500 handling.
+/// Branch endpoints (assignment API #1, #2 and #11). Error mapping
+/// is explicit and predictable: invalid input → 400, duplicate name
+/// or exhausted code space → 409, unknown branch → 404. The daily
+/// collection report (API #11) takes a <c>?date=YYYY-MM-DD</c>
+/// query parameter — a missing or malformed date is a 400.
+/// Anything unexpected is left to the framework's default 500
+/// handling.
 /// </summary>
 public static class BranchEndpoints
 {
@@ -37,6 +41,23 @@ public static class BranchEndpoints
 
         group.MapGet("", async (BranchService service, CancellationToken ct) =>
             Results.Ok(await service.ListBranchesAsync(ct)));
+
+        group.MapGet("/{branchId:guid}/collections", async (Guid branchId, string? date, StudentService service, CancellationToken ct) =>
+        {
+            try
+            {
+                var report = await service.GetDailyCollectionsAsync(branchId, date, ct);
+                return Results.Ok(report);
+            }
+            catch (Application.Common.ValidationException ex)
+            {
+                return Results.ValidationProblem(ex.Errors);
+            }
+            catch (BranchNotFoundException ex)
+            {
+                return Results.NotFound(new { error = ex.Message });
+            }
+        });
 
         return app;
     }

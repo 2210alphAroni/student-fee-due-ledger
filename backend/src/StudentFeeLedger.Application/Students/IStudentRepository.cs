@@ -114,6 +114,30 @@ public interface IStudentRepository
     /// belongs to the student through its payment.
     /// </summary>
     Task<IReadOnlyList<Reversal>> ListReversalsAsync(Guid studentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One branch's daily collection (M9): every payment taken at
+    /// this branch whose <c>receivedAt</c> falls in the half-open
+    /// UTC window [<paramref name="dayStartUtc"/>,
+    /// <paramref name="dayEndUtc"/>), and every reversal whose
+    /// reversal time falls in the same window and whose original
+    /// payment was taken at this branch. The caller computes the
+    /// window from the requested Asia/Dhaka day, so the repository
+    /// only ever compares instants — a payment counts on its
+    /// <c>receivedAt</c> day and a reversal on its reversal day,
+    /// and a later reversal never changes an earlier day's report.
+    /// Payments are oldest first (by <c>ReceivedAtUtc</c>, then
+    /// receipt number), reversals oldest first (by
+    /// <c>ReversedAtUtc</c>, then receipt number). A payment that
+    /// was reversed still appears in the payments list of its
+    /// <c>receivedAt</c> day — it happened that day — and its
+    /// reversal appears in the reversals list of the reversal day.
+    /// </summary>
+    Task<DailyCollections> GetDailyCollectionsAsync(
+        Guid branchId,
+        DateTimeOffset dayStartUtc,
+        DateTimeOffset dayEndUtc,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -141,3 +165,33 @@ public sealed record ReversalResult(Reversal Reversal, Guid StudentId, string Br
 /// minus the amounts of its reversed payments.
 /// </summary>
 public sealed record StudentListRow(Student Student, string BranchName, string ProgramName, int TotalPaid);
+
+/// <summary>
+/// One branch's daily collection (M9): the payments taken that
+/// day and the reversals made that day, each with the student's
+/// name (from a join — every payment belongs to an enrolment, so
+/// the name always exists).
+/// </summary>
+public sealed record DailyCollections(
+    IReadOnlyList<CollectionPaymentRow> Payments,
+    IReadOnlyList<CollectionReversalRow> Reversals);
+
+/// <summary>One payment inside a daily collection report.</summary>
+public sealed record CollectionPaymentRow(
+    Guid PaymentId,
+    Guid StudentId,
+    string StudentName,
+    string ReceiptNumber,
+    int Amount,
+    DateTimeOffset ReceivedAtUtc);
+
+/// <summary>One reversal inside a daily collection report.</summary>
+public sealed record CollectionReversalRow(
+    Guid ReversalId,
+    Guid PaymentId,
+    Guid StudentId,
+    string StudentName,
+    string ReceiptNumber,
+    int Amount,
+    string Reason,
+    DateTimeOffset ReversedAtUtc);
