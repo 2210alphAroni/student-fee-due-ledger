@@ -717,5 +717,11 @@ transactions). See `DECISIONS.md`.
   the in-memory day window is the one place where the test
   double and PostgreSQL take different paths, so M12 must
   exercise this endpoint against real PostgreSQL.
-- ✅ Pushed to GitHub (commit — see below); remote verified
-  with `list_commits` and `get_file_contents`.
+- ✅ Pushed to GitHub (commit
+  2d987d0098490e2ac7a5a18c1e6ce532d9a0fb2c, "Milestone 9: Daily
+  collection report (GET /branches/{id}/collections, Dhaka day
+  window, payments by receivedAt day, reversals by reversal
+  day)"); remote verified with `list_commits` (head is
+  2d987d00, on top of M8's 9e61071e) and `get_file_contents`
+  (the new `CollectionReportDtos.cs` exists on the remote, and
+  `StudentRepository.cs` contains `GetDailyCollectionsAsync`).
